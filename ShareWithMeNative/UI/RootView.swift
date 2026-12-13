@@ -44,6 +44,7 @@ struct RootView: View {
                 }
                 .allowsHitTesting(!model.tasks.tasks.isEmpty)
 
+                // Floats over the page: the library's hero runs underneath it.
                 TopToolbar(
                     searchOpen: $model.searchOpen,
                     query: $model.query,
@@ -51,6 +52,7 @@ struct RootView: View {
                 )
                 .frame(maxHeight: .infinity, alignment: .top)
                 .padding(.top, 4)
+                .zIndex(2)
             }
         }
         .sheet(isPresented: $addLinkPresented) {
@@ -65,8 +67,10 @@ struct RootView: View {
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(30)
         }
-        .sheet(item: Binding(get: { model.openDetail }, set: { if $0 == nil { model.openDetail = nil } })) { item in
-            DetailSheet(item: item)
+        // Deep links and the task list have no card on screen, so they get the
+        // plain full-screen presentation.
+        .sheet(item: Binding(get: { model.openDetail }, set: { if $0 == nil { model.openDetail = nil } })) { request in
+            DetailSheet(item: request.item, origin: request.origin, onClose: { model.openDetail = nil })
                 .presentationDetents([.large])
                 .presentationDragIndicator(.hidden)
         }

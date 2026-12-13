@@ -14,7 +14,7 @@ struct ShareWithMeApp: App {
                     if url.host == "item", let id = url.pathComponents.dropFirst().first {
                         Task {
                             if let item = try? await model.api.item(id: id) {
-                                model.openDetail = item
+                                model.openDetail = OpenDetailRequest(item: item)
                             }
                         }
                     }

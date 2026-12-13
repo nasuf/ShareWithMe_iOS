@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// The library: a two-column waterfall of cards, the week's hero on top, and
 /// the folder bar pinned under the header while the list scrolls.
@@ -9,7 +10,11 @@ struct LibraryView: View {
     @State private var filterSheet = false
     @State private var actionsItem: LinkItem?
     @State private var editingItem: LinkItem?
-    @State private var detailItem: LinkItem?
+    @State private var detailItem: OpenDetailRequest?
+    #if DEBUG
+    /// The launch hook opens a card once per process, not on every reappear.
+    nonisolated(unsafe) private static var debugOpenedOnLaunch = false
+    #endif
     @State private var confirmDelete: LinkItem?
 
     private func coverURL(_ item: LinkItem) -> String {
@@ -33,6 +38,22 @@ struct LibraryView: View {
         model.items.filter { $0.id != featured?.id }
     }
 
+    /// Screen-space frame of each card, so the detail page can grow out of it.
+    private let cardSpace = "library-cards"
+
+    private func open(_ item: LinkItem, from rect: CGRect?, radius: CGFloat = 16) {
+        let request = OpenDetailRequest(item: item, origin: rect, originRadius: radius)
+        guard rect != nil else {
+            detailItem = request
+            return
+        }
+        // The page grows out of the card itself; skip the cover's own
+        // slide-up so only one entrance plays.
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { detailItem = request }
+    }
+
     var body: some View {
         let tokens = AppTokens(brightness: scheme)
         let stateError = model.error
@@ -44,12 +65,22 @@ struct LibraryView: View {
                         .padding(.horizontal, 16)
                         .padding(.top, 12)
                 }
+                // The hero runs edge to edge under the status bar and the
+                // title, fading into the page, instead of sitting as a card.
                 if let featured {
-                    FeaturedCard(item: featured, cover: coverURL(featured))
-                        .padding(.horizontal, 16)
-                        .padding(.top, 16)
-                        .onTapGesture { open(featured) }
-                        .contextMenu { itemMenu(featured) }
+                    // The hero starts at the very top of the page, under the
+                    // status bar and the title; its content is laid out
+                    // beneath the pinned title rather than overlapping it.
+                    FeaturedHero(
+                        item: featured,
+                        cover: coverURL(featured),
+                        onOpen: { rect in open(featured, from: rect, radius: 0) },
+                        menu: { AnyView(itemMenu(featured)) },
+                        topInset: 168
+                    )
+                    .frame(height: 620)
+                    .padding(.top, -152)
+                    .zIndex(-1)
                 }
                 folderBar(tokens: tokens)
                     .padding(.top, 10)
@@ -72,12 +103,13 @@ struct LibraryView: View {
                             LibraryCard(
                                 item: item,
                                 coverURL: coverURL(item),
-                                onOpen: { open(item) },
+                                onOpen: { rect in open(item, from: rect) },
                                 onLongPress: { actionsItem = item }
                             )
                         }
                     )
                     .padding(.horizontal, 16)
+                    .coordinateSpace(name: cardSpace)
                 }
             }
             .padding(.top, 72)
@@ -91,10 +123,26 @@ struct LibraryView: View {
         .sheet(isPresented: $filterSheet) { LibraryFilterSheet() }
         .sheet(item: $actionsItem) { item in ItemActionsSheet(item: item, edit: { editingItem = item }) }
         .sheet(item: $editingItem) { item in EditItemSheet(item: item) }
-        .sheet(item: $detailItem) { item in
-            DetailSheet(item: item)
-                .presentationDetents([.large])
-                .presentationDragIndicator(.hidden)
+        .cardDetailCover($detailItem)
+        // Debug-only hook so the card transition can be exercised from the
+        // command line: `-openDetailOnLaunch 1` opens the first card after load.
+        .task {
+            #if DEBUG
+            guard UserDefaults.standard.bool(forKey: "openDetailOnLaunch"), detailItem == nil,
+                  !Self.debugOpenedOnLaunch else { return }
+            Self.debugOpenedOnLaunch = true
+            // Wait for the library to load instead of a fixed delay.
+            for _ in 0..<100 where featured == nil && gridItems.isEmpty {
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+            try? await Task.sleep(for: .milliseconds(800))
+            print("openDetailOnLaunch: opening at", Date().timeIntervalSince1970)
+            let target = featured ?? gridItems.first
+            if let target {
+                let radius: CGFloat = target.id == featured?.id ? 0 : 16
+                open(target, from: CGRect(x: 16, y: 380, width: UIScreen.main.bounds.width - 32, height: 240), radius: radius)
+            }
+            #endif
         }
         .confirmationDialog(
             "删除「\(confirmDelete?.title ?? "")」？",
@@ -109,10 +157,6 @@ struct LibraryView: View {
         } message: {
             Text("删除后无法恢复，已归档的存档快照也会一起移除。")
         }
-    }
-
-    private func open(_ item: LinkItem) {
-        detailItem = item
     }
 
     @ViewBuilder
@@ -139,11 +183,19 @@ struct LibraryView: View {
 
     private func header(tokens: AppTokens) -> some View {
         let filtersActive = model.statusFilter != .active || model.sortMode != .newest || !model.platform.isEmpty
+        // Over the hero's image the title needs light ink and a soft shadow,
+        // like the cover type on iOS's own cards.
+        let onHero = featured != nil
+        let ink = onHero ? Color.white : tokens.ink
         return HStack(alignment: .bottom) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(chineseDateLabel(.now)).eyebrow().foregroundStyle(tokens.mutedInk)
-                Text("资料库").heavyTitle().foregroundStyle(tokens.ink)
+                Text(chineseDateLabel(.now)).eyebrow().foregroundStyle(onHero ? .white.opacity(0.85) : tokens.mutedInk)
+                Text("资料库")
+                    .heavyTitle()
+                    .foregroundStyle(ink)
+                    .shadow(color: onHero ? .black.opacity(0.3) : .clear, radius: 8)
             }
+            .zIndex(1)
             Spacer()
             GlassCircleButton(symbol: "line.3.horizontal.decrease", accessibilityLabel: "筛选与排序", foreground: filtersActive ? tokens.accent : nil) {
                 filterSheet = true

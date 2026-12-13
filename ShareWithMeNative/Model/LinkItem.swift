@@ -30,6 +30,10 @@ struct LinkItem: Identifiable, Hashable, Sendable {
     var createdAt: Date
     var updatedAt: Date
     var archive: ArchiveSnapshot?
+    var media: [MediaAsset]
+    var blocks: [ContentBlock]
+    var sourceFacts: [SourceFact]
+    var extractionStatus: String?
 
     var isFavorite: Bool { status == "favorite" }
     var isArchived: Bool { status == "archived" }
@@ -40,10 +44,69 @@ struct LinkItem: Identifiable, Hashable, Sendable {
     }
 }
 
-struct ArchiveSnapshot: Hashable, Sendable, Decodable {
-    var imageURL: String?
-    var title: String?
+struct ArchiveSnapshot: Hashable, Sendable {
+    /// Server path (`/media/snapshot-…jpg`).
+    var url: String
+    var width: Int?
+    var height: Int?
+    var sourceURL: String?
     var capturedAt: Date?
+}
+
+/// One block of the extracted article: what the Flutter client rendered with
+/// its own widgets.
+struct ContentBlock: Hashable, Sendable, Decodable {
+    enum Kind: String {
+        case paragraph, heading, quote, code, image, caption, listItem = "list-item"
+    }
+
+    var kind: Kind
+    var text: String
+    var level: Int?
+    var url: String?
+    var alt: String?
+    var items: [String]
+
+    init(kind: Kind, text: String, level: Int?, url: String?, alt: String?, items: [String]) {
+        self.kind = kind
+        self.text = text
+        self.level = level
+        self.url = url
+        self.alt = alt
+        self.items = items
+    }
+
+    private enum CodingKeys: String, CodingKey { case kind, text, level, url, alt, items }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kind = Kind(rawValue: (try? c.decode(String.self, forKey: .kind)) ?? "") ?? .paragraph
+        text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
+        level = try? c.decodeIfPresent(Int.self, forKey: .level)
+        url = try? c.decodeIfPresent(String.self, forKey: .url)
+        alt = try? c.decodeIfPresent(String.self, forKey: .alt)
+        items = (try? c.decodeIfPresent([String].self, forKey: .items)) ?? []
+    }
+}
+
+struct MediaAsset: Hashable, Sendable, Decodable {
+    var kind: String
+    var url: String
+    var cachedURL: String?
+    var alt: String?
+    var width: Int?
+    var height: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case kind, url, alt, width, height
+        case cachedURL = "cached_url"
+    }
+}
+
+struct SourceFact: Hashable, Sendable, Decodable {
+    var key: String
+    var label: String
+    var value: String
 }
 
 struct DiskUsage: Hashable, Sendable, Decodable {
@@ -216,7 +279,71 @@ extension LinkItem: Decodable {
         status = container.lenientString(key("status")) ?? "active"
         createdAt = container.lenientDate(key("created_at"), default: now)
         updatedAt = container.lenientDate(key("updated_at"), default: createdAt)
-        archive = try? container.decodeIfPresent(ArchiveSnapshot.self, forKey: key("archive"))
+        archive = LinkItem.decodeArchive(container, key: key("archive"))
+        media = LinkItem.decodeMedia(container, key: key("media"))
+        blocks = LinkItem.decodeBlocks(container, key: key("original_content"))
+        sourceFacts = (try? container.decodeIfPresent([SourceFact].self, forKey: key("source_facts"))) ?? []
+        extractionStatus = (try? container.decodeIfPresent(ExtractionState.self, forKey: key("extraction")))?.status
+
+        // Slim list rows omit the body; fall back to the plain text when the
+        // block stream is missing.
+        if blocks.isEmpty, !contentText.isEmpty {
+            blocks = [ContentBlock(kind: .paragraph, text: contentText, level: nil, url: nil, alt: nil, items: [])]
+        }
+    }
+
+    private static func decodeArchive(_ container: KeyedDecodingContainer<AnyCodingKey>, key: AnyCodingKey) -> ArchiveSnapshot? {
+        guard let object = try? container.decodeIfPresent(ArchiveFields.self, forKey: key) else { return nil }
+        return ArchiveSnapshot(
+            url: object.url,
+            width: object.width,
+            height: object.height,
+            sourceURL: object.source_url,
+            capturedAt: object.captured_at.flatMap(ISO8601.date(from:))
+        )
+    }
+
+    private static func decodeMedia(_ container: KeyedDecodingContainer<AnyCodingKey>, key: AnyCodingKey) -> [MediaAsset] {
+        (try? container.decodeIfPresent([MediaAsset].self, forKey: key)) ?? []
+    }
+
+    private static func decodeBlocks(_ container: KeyedDecodingContainer<AnyCodingKey>, key: AnyCodingKey) -> [ContentBlock] {
+        guard let content = try? container.decodeIfPresent(OriginalContentFields.self, forKey: key) else { return [] }
+        return content.blocks.map {
+            ContentBlock(
+                kind: ContentBlock.Kind(rawValue: $0.kind) ?? .paragraph,
+                text: $0.text ?? "",
+                level: $0.level,
+                url: $0.url,
+                alt: $0.alt,
+                items: $0.items ?? []
+            )
+        }
+    }
+
+    private struct ArchiveFields: Decodable {
+        var url: String
+        var width: Int?
+        var height: Int?
+        var source_url: String?
+        var captured_at: String?
+    }
+
+    private struct OriginalContentFields: Decodable {
+        var blocks: [BlockFields]
+    }
+
+    private struct BlockFields: Decodable {
+        var kind: String
+        var text: String?
+        var level: Int?
+        var url: String?
+        var alt: String?
+        var items: [String]?
+    }
+
+    private struct ExtractionState: Decodable {
+        var status: String
     }
 }
 

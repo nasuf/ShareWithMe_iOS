@@ -17,11 +17,35 @@ struct DetailSheet: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dismiss) private var dismiss
     let item: LinkItem
+    /// Where the card the page grows out of sits on screen. The transition
+    /// starts from this frame and radius and returns to it on close.
+    var origin: CGRect? = nil
+    var originRadius: CGFloat = 16
+    /// Called when the user asks to close (back button or pull-down); the
+    /// presenter owns the transition.
+    var onClose: (() -> Void)? = nil
+    /// Live pull distance, owned by the presenter so the page can be mapped
+    /// back onto its card. Nil when opened without a card.
+    var pull: Binding<CGFloat>? = nil
     @State private var menuOpen = false
     @State private var editing = false
     @State private var confirmDelete = false
     @State private var archiveOpen = false
     @State private var scrollProgress: CGFloat = 0
+    // Downward drag while the sheet is already at its top: the page lifts
+    // away from the finger, shrinks into a card, and dismissal begins when
+    // the pull passes the half-way mark.
+    @State private var localPull: CGFloat = 0
+
+    private var pullValue: CGFloat { pull?.wrappedValue ?? localPull }
+
+    private func setPull(_ value: CGFloat, animated: Bool = false) {
+        let update = { if let pull { pull.wrappedValue = value } else { localPull = value } }
+        if animated { withAnimation(.spring(response: 0.32, dampingFraction: 0.82), update) } else { update() }
+    }
+    @State private var pulling = false
+    static let pullDistance: CGFloat = 170
+    private static let pullToClose: CGFloat = 0.45
 
     private var live: LinkItem {
         model.item(id: item.id) ?? model.items.first { $0.id == item.id } ?? item
@@ -32,18 +56,30 @@ struct DetailSheet: View {
         return raw.isEmpty ? "" : BackendURL.resolveMedia(model.api.baseURL, raw)
     }
 
+    private func close() {
+        if let onClose { onClose() } else { dismiss() }
+    }
+
     var body: some View {
         let tokens = AppTokens(brightness: scheme)
         GeometryReader { proxy in
             ZStack(alignment: .top) {
                 // The cover stays put while the sheet scrolls over it and
                 // settles back into focus when the sheet is pulled away.
+                // The cover sits behind the sheet and softens as the sheet is
+                // scrolled up over it, the way iOS's own cards do.
                 CoverImage(urlString: cover)
-                    .frame(width: proxy.size.width, height: 420)
+                    .frame(width: proxy.size.width, height: 460)
                     .ignoresSafeArea(edges: .top)
+                    .blur(radius: 22 * scrollProgress)
+                    .scaleEffect(1 + 0.06 * scrollProgress)
                     .overlay {
                         LinearGradient(colors: [.black.opacity(0.28), .clear], startPoint: .top, endPoint: .center)
                     }
+                    .overlay {
+                        Color.black.opacity(0.12 * scrollProgress)
+                    }
+                    .animation(.easeOut(duration: 0.18), value: scrollProgress)
 
                 ScrollView {
                     VStack(spacing: 0) {
@@ -63,6 +99,16 @@ struct DetailSheet: View {
                     }
                 }
                 .scrollIndicators(.hidden)
+                .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                    geometry.contentOffset.y + geometry.contentInsets.top
+                } action: { _, offset in
+                    // 0 while the cover is in view; 1 once the sheet has
+                    // scrolled under the top bar.
+                    scrollProgress = min(max(offset / 240, 0), 1)
+                    // Scrolling the content cancels a pull in progress; it must
+                    // not touch the presenter's transition otherwise.
+                    if offset > 0, pulling { setPull(0) }
+                }
 
                 topBar(tokens: tokens)
                     .padding(.horizontal, 16)
@@ -74,7 +120,43 @@ struct DetailSheet: View {
                         .padding(.bottom, 14)
                 }
             }
+            // With a card origin the presenter maps the page onto its card
+            // during the transition (and during an interactive pull); without
+            // one the pull just shrinks the page in place.
+            .scaleEffect(origin == nil ? 1 - 0.12 * pullProgress : 1, anchor: .top)
+            .offset(y: origin == nil && pullValue > 0 ? pullValue * 0.4 : 0)
+            .clipShape(RoundedRectangle(cornerRadius: origin == nil ? 30 * pullProgress : 0, style: .continuous))
         }
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 12)
+                .onChanged { value in
+                    let dy = value.translation.height
+                    let dx = abs(value.translation.width)
+                    guard dx < 40 else { return }
+                    if dy > 0 && scrollProgress <= 0.01 {
+                        pulling = true
+                        setPull(min(dy, DetailSheet.pullDistance))
+                    } else if !pulling {
+                        setPull(0)
+                    }
+                }
+                .onEnded { value in
+                    guard pulling else { return }
+                    pulling = false
+                    let fast = value.predictedEndTranslation.height > 240
+                    if pullProgress >= Self.pullToClose || (fast && pullValue > 60) {
+                        if onClose != nil {
+                            // The presenter runs the shrink-back animation.
+                            close()
+                        } else {
+                            withAnimation(.easeIn(duration: 0.18)) { setPull(DetailSheet.pullDistance * 1.6) }
+                            close()
+                        }
+                    } else {
+                        setPull(0, animated: true)
+                    }
+                }
+        )
         .task { await model.loadFull(item.id) }
         .onChange(of: live.contentText) { _, _ in
             // Full text arrived; the sheet re-renders from `live`.
@@ -82,7 +164,7 @@ struct DetailSheet: View {
         .confirmationDialog("删除这条内容？", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("删除", role: .destructive) {
                 Task {
-                    if await model.delete(live) { dismiss() }
+                    if await model.delete(live) { close() }
                 }
             }
             Button("取消", role: .cancel) {}
@@ -99,9 +181,11 @@ struct DetailSheet: View {
         }
     }
 
+    private var pullProgress: CGFloat { min(max(pullValue / DetailSheet.pullDistance, 0), 1) }
+
     private func topBar(tokens: AppTokens) -> some View {
         HStack(spacing: 8) {
-            GlassCircleButton(symbol: "chevron.left", accessibilityLabel: "返回", foreground: .white) { dismiss() }
+            GlassCircleButton(symbol: "chevron.left", accessibilityLabel: "返回", foreground: .white) { close() }
             Spacer()
             HStack(spacing: 0) {
                 Button {
@@ -176,6 +260,7 @@ struct DetailSheet: View {
                 Text(live.notes).foregroundStyle(tokens.mutedInk).lineSpacing(4).padding(.top, 8)
             }
             SheetHeading("来源").padding(.top, 28)
+            SourceFacts(facts: live.sourceFacts).padding(.top, 10)
             sourceLinks(tokens: tokens).padding(.top, 10)
         }
     }
@@ -259,9 +344,9 @@ struct DetailSheet: View {
                         .background(tokens.accentSoft, in: RoundedRectangle(cornerRadius: 8.4, style: .continuous))
                 },
                 title: "存档快照",
-                subtitle: live.archive == nil
-                    ? "尚未存档，可生成整页截图"
-                    : "已保存存档快照",
+                subtitle: live.archive.map {
+                    "保存于 " + ($0.capturedAt?.formatted(.dateTime.month().day().hour().minute()) ?? "此前")
+                } ?? "尚未存档，可生成整页截图",
                 trailing: "chevron.right",
                 action: { archiveOpen = true }
             )
@@ -380,46 +465,127 @@ func originalText(for item: LinkItem) -> String {
     return item.summaryDescription
 }
 
-/// The article body. The Flutter build rendered a rich block stream from the
-/// backend; native keeps the readable plain text and falls back to the
-/// summary when the body is still being fetched.
+/// The article body, rendered block by block the way the original extraction
+/// produced it: headings, paragraphs, quotes, code, captions and images
+/// (served from the backend's cached copies when it has them).
 struct ContentBody: View {
     let item: LinkItem
     let backendURL: String
 
+    private func imageURL(_ url: String, alt: String?) -> String {
+        let cached = item.media.first { $0.url == url }?.cachedURL
+        return BackendURL.resolveMedia(backendURL, cached ?? url)
+    }
+
     var body: some View {
-        let text = originalText(for: item)
-        if text.isEmpty {
+        let blocks = item.blocks
+        if blocks.isEmpty && item.contentText.isEmpty {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
                 Text("正文加载中…").font(.footnote).foregroundStyle(.secondary)
             }
         } else {
-            Text(text)
-                .font(.system(size: 16))
-                .foregroundStyle(.primary)
-                .lineSpacing(6)
+            VStack(alignment: .leading, spacing: 14) {
+                ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+                    blockView(block)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    @ViewBuilder
+    private func blockView(_ block: ContentBlock) -> some View {
+        switch block.kind {
+        case .heading:
+            Text(block.text)
+                .font(.system(size: block.level == 1 ? 21 : block.level == 2 ? 18 : 16.5, weight: .bold))
+                .padding(.top, 6)
                 .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        case .paragraph:
+            Text(block.text)
+                .font(.system(size: 16))
+                .lineSpacing(7)
+                .textSelection(.enabled)
+        case .quote:
+            HStack(alignment: .top, spacing: 10) {
+                Capsule().fill(Color.accentColor.opacity(0.5)).frame(width: 3)
+                Text(block.text)
+                    .font(.system(size: 15.5))
+                    .foregroundStyle(.secondary)
+                    .lineSpacing(6)
+                    .textSelection(.enabled)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        case .code:
+            ScrollView(.horizontal) {
+                Text(block.text)
+                    .font(.system(size: 13.5, design: .monospaced))
+                    .textSelection(.enabled)
+                    .padding(12)
+            }
+            .scrollIndicators(.hidden)
+            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        case .listItem:
+            HStack(alignment: .top, spacing: 8) {
+                Circle().fill(Color.secondary).frame(width: 5, height: 5).padding(.top, 8)
+                Text(block.text).font(.system(size: 16)).lineSpacing(6).textSelection(.enabled)
+            }
+        case .caption:
+            Text(block.text)
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .center)
+        case .image:
+            if let url = block.url {
+                CoverImage(urlString: imageURL(url, alt: block.alt), contentMode: .fit)
+                    .frame(maxWidth: .infinity)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .accessibilityLabel(block.alt ?? "文章图片")
+            }
         }
     }
 }
 
-/// The archive screenshot, zoomable.
+/// The archive screenshot: a very tall page image, shown full width and
+/// zoomable, served from the backend as JPEG.
 struct ArchiveViewer: View {
     let item: LinkItem
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @State private var zoom: CGFloat = 1
+    @State private var lastZoom: CGFloat = 1
 
     var body: some View {
         NavigationStack {
             Group {
-                if let raw = item.archive?.imageURL, let url = URL(string: BackendURL.resolveMedia(model.api.baseURL, raw)) {
-                    ScrollView([.horizontal, .vertical]) {
-                        AsyncImage(url: url) { image in
-                            image.resizable().scaledToFit()
-                        } placeholder: {
-                            ProgressView().frame(maxWidth: .infinity).padding(.vertical, 80)
+                if let archive = item.archive, let url = URL(string: BackendURL.resolveMedia(model.api.baseURL, archive.url)) {
+                    ScrollView([.vertical, .horizontal]) {
+                        AsyncImage(url: url) { phase in
+                            switch phase {
+                            case .success(let image):
+                                image
+                                    .resizable()
+                                    .scaledToFit()
+                                    .frame(width: (UIScreen.main.bounds.width - 16) * zoom)
+                            case .failure:
+                                ContentUnavailableView("存档图片不可用", systemImage: "photo.badge.exclamationmark")
+                                    .frame(maxWidth: .infinity).padding(.vertical, 80)
+                            default:
+                                ProgressView("加载存档…").frame(maxWidth: .infinity).padding(.vertical, 100)
+                            }
+                        }
+                    }
+                    .scrollIndicators(.hidden)
+                    .gesture(
+                        MagnifyGesture()
+                            .onChanged { value in zoom = min(max(lastZoom * value.magnification, 1), 4) }
+                            .onEnded { _ in lastZoom = zoom }
+                    )
+                    .onTapGesture(count: 2) {
+                        withAnimation(.spring(response: 0.3)) {
+                            zoom = zoom > 1 ? 1 : 2
+                            lastZoom = zoom
                         }
                     }
                 } else {
@@ -430,6 +596,40 @@ struct ArchiveViewer: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) { Button("完成") { dismiss() } }
+                if item.archive != nil {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            SourceStudio.openWebPage(item)
+                        } label: {
+                            Image(systemName: "safari")
+                        }
+                        .accessibilityLabel("在浏览器查看原网页")
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Source facts the backend extracted (account, publish date, content kind).
+struct SourceFacts: View {
+    let facts: [SourceFact]
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        if !facts.isEmpty {
+            let tokens = AppTokens(brightness: scheme)
+            FlowLayout(spacing: 8) {
+                ForEach(facts, id: \.key) { fact in
+                    HStack(spacing: 4) {
+                        Text(fact.label).foregroundStyle(tokens.mutedInk)
+                        Text(fact.value).fontWeight(.semibold)
+                    }
+                    .font(.system(size: 12.5))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(tokens.ink.opacity(0.05), in: Capsule())
+                }
             }
         }
     }

@@ -2,6 +2,15 @@ import Foundation
 import Observation
 import UIKit
 
+/// A detail page requested from elsewhere in the app.
+struct OpenDetailRequest: Identifiable {
+    let item: LinkItem
+    /// Screen-space frame of the card it was tapped on, for the transition.
+    var origin: CGRect? = nil
+    var originRadius: CGFloat = 16
+    var id: String { item.id + String(describing: origin) }
+}
+
 enum AppTab: Int, CaseIterable, Identifiable {
     case library, insights, settings
 
@@ -91,8 +100,9 @@ final class AppModel {
     /// Cover behind every tab-level page, fixed for the session.
     var backdropURL: String?
 
-    /// Item to present over the app (from the task list or a deep link).
-    var openDetail: LinkItem?
+    /// Item to present over the app (from the task list or a deep link),
+    /// with the card frame it should grow out of when there is one.
+    var openDetail: OpenDetailRequest?
 
     private var fullItems: [String: LinkItem] = [:]
     private var fullLoads = Set<String>()

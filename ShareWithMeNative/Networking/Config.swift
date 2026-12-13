@@ -157,17 +157,37 @@ enum BackendURLError: LocalizedError {
 /// backend answers. The backend re-extracts authoritatively (it also knows
 /// bare domains and short-link hosts).
 enum LinkScanner {
+    /// A URL runs until whitespace, an ideographic space, the first
+    /// non-ASCII character, or one of the punctuation marks that end a
+    /// sentence or a quoted link.
+    private static let terminators: Set<Character> = [
+        " ", "\u{3000}", "\n", "\t", "\r",
+        "（", "）", "(", ")", "，", "。", "、", "；", ";", ",",
+        "“", "”", "「", "」", "《", "》", "【", "】", "〈", "〉",
+        "\"", "'", "<", ">",
+    ]
+
     static func urls(in text: String) -> [String] {
-        let pattern = try! NSRegularExpression(pattern: #"https?://[^\s\u{3000}"'<>（），,；;]+"#)
-        let range = NSRange(text.startIndex..., in: text)
-        var seen = Set<String>()
         var found: [String] = []
-        for match in pattern.matches(in: text, range: range) {
-            guard let value = Range(match.range, in: text).map({ String(text[$0]) }) else { continue }
-            var url = value
-            let trailing: Set<Character> = [".", ",", ";", ":", "!", "?", "）", ")", "】", "」", "。"]
-            while let last = url.last, trailing.contains(last) { url.removeLast() }
-            if !url.isEmpty, seen.insert(url).inserted { found.append(url) }
+        var seen = Set<String>()
+        var rest = text[...]
+        while let start = rest.range(of: "http")?.lowerBound {
+            rest = rest[start...]
+            guard rest.hasPrefix("http://") || rest.hasPrefix("https://") else {
+                rest = rest.dropFirst()
+                continue
+            }
+            // Share texts glue the link to Chinese prose (`…/复制此链接`), and
+            // real URLs are ASCII, so the first non-ASCII run ends it.
+            let url = String(rest.prefix { !terminators.contains($0) && $0.isASCII })
+            rest = rest.dropFirst(url.count)
+            var cleaned = url
+            while let last = cleaned.last, ".,;:!?）)]、》。".contains(last) {
+                cleaned.removeLast()
+            }
+            if cleaned.count > "https://".count, seen.insert(cleaned).inserted {
+                found.append(cleaned)
+            }
         }
         return found
     }

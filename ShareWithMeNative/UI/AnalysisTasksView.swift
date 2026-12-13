@@ -231,7 +231,7 @@ private struct TaskCard: View {
                     } else if let itemID = task.itemID, let item = model.item(id: itemID) ?? model.items.first(where: { $0.id == itemID }) {
                         Button {
                             dismiss()
-                            model.openDetail = item
+                            model.openDetail = OpenDetailRequest(item: item)
                         } label: {
                             Label("查看", systemImage: "arrow.up.right")
                         }

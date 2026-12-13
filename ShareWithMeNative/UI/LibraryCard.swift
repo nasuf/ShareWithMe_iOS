@@ -5,14 +5,18 @@ import SwiftUI
 struct LibraryCard: View {
     let item: LinkItem
     let coverURL: String
-    var onOpen: () -> Void
+    /// Receives the card's screen frame so the detail page can grow out of it.
+    var onOpen: (CGRect?) -> Void
     var onLongPress: () -> Void
+    @State private var screenFrame: CGRect = .zero
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let tokens = AppTokens(brightness: scheme)
         let hasCover = !coverURL.isEmpty
-        Button(action: onOpen) {
+        Button {
+            onOpen(screenFrame.width > 0 ? screenFrame : nil)
+        } label: {
             VStack(alignment: .leading, spacing: 0) {
                 ZStack {
                     if hasCover {
@@ -79,6 +83,9 @@ struct LibraryCard: View {
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(PressableStyle(scale: 0.97))
+        .onGeometryChange(for: CGRect.self) { proxy in
+            proxy.frame(in: .global)
+        } action: { new in screenFrame = new }
         .contextMenu {
             Button { onLongPress() } label: { Label("更多操作", systemImage: "ellipsis.circle") }
         }
@@ -94,11 +101,19 @@ struct LibraryCard: View {
     }
 }
 
-/// The week's hero: the most important item with a cover from the last seven
-/// days, else the newest one with a cover.
-struct FeaturedCard: View {
+/// The week's hero. Unlike a card it runs edge to edge under the status bar
+/// and the page title, so the top of the library opens on the image itself and
+/// fades into the page below.
+struct FeaturedHero: View {
     let item: LinkItem
     let cover: String
+    /// Receives the hero's screen frame when tapped.
+    var onOpen: (CGRect) -> Void
+    var menu: () -> AnyView
+    /// Space kept clear at the top for the status bar and page title.
+    var topInset: CGFloat = 0
+    @Environment(\.colorScheme) private var scheme
+    @State private var screenFrame: CGRect = .zero
 
     var body: some View {
         let style = PlatformStyle.style(for: item.platform)
@@ -107,47 +122,61 @@ struct FeaturedCard: View {
                       item.author?.trimmingCharacters(in: .whitespaces) ?? ""]
             .filter { !$0.isEmpty }
             .joined(separator: " · ")
-        ZStack(alignment: .bottom) {
-            CoverImage(urlString: cover)
-                .frame(height: 244)
-            if isVideoItem(item) {
-                Image(systemName: "play.circle.fill")
-                    .font(.system(size: 52))
-                    .foregroundStyle(.white.opacity(0.94))
-                    .shadow(color: .black.opacity(0.3), radius: 8)
-                    .frame(maxHeight: .infinity)
+        Button {
+            if screenFrame.width > 0 { onOpen(screenFrame) }
+        } label: {
+            ZStack(alignment: .bottomLeading) {
+                CoverImage(urlString: cover)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // The page fades in over the bottom of the image.
+                LinearGradient(
+                    stops: [
+                        .init(color: .clear, location: 0.45),
+                        .init(color: AppTokens(brightness: scheme).backdropGradient[0].opacity(0.55), location: 0.78),
+                        .init(color: AppTokens(brightness: scheme).backdropGradient[0], location: 0.97),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                // Top scrim keeps the status bar and title legible on light images.
+                LinearGradient(
+                    stops: [
+                        .init(color: .black.opacity(scheme == .dark ? 0.45 : 0.26), location: 0),
+                        .init(color: .black.opacity(0.08), location: 0.35),
+                        .init(color: .clear, location: 0.55),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(byline)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.92))
+                        .lineLimit(1)
+                    Text(item.title)
+                        .font(.system(size: 24, weight: .bold))
+                        .foregroundStyle(.white)
+                        .lineSpacing(3)
+                        .lineLimit(2)
+                        .shadow(color: .black.opacity(0.35), radius: 6)
+                    Label("本周精选", systemImage: "sparkles")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.95))
+                        .padding(.top, 2)
+                }
+                .padding(.horizontal, 22)
+                .padding(.top, topInset)
+                .padding(.bottom, 64)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
             }
-            VStack(alignment: .leading, spacing: 4) {
-                Text(byline)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.92))
-                    .lineLimit(1)
-                Text(item.title)
-                    .font(.system(size: 19, weight: .bold))
-                    .foregroundStyle(.white)
-                    .lineSpacing(3)
-                    .lineLimit(2)
-                    .shadow(color: .black.opacity(0.35), radius: 5)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 15)
-            .padding(.vertical, 12)
-            .background(.ultraThinMaterial.opacity(0.6), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .padding(10)
         }
-        .frame(height: 244)
-        .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
-        .overlay(alignment: .topLeading) {
-            Text("本周精选")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 6)
-                .background(.black.opacity(0.22), in: Capsule())
-                .background(.ultraThinMaterial, in: Capsule())
-                .padding(14)
-        }
-        .shadow(color: .black.opacity(0.2), radius: 20, x: 0, y: 10)
+        .buttonStyle(.plain)
+        .contentShape(Rectangle())
+        .onGeometryChange(for: CGRect.self) { proxy in
+            proxy.frame(in: .global)
+        } action: { new in screenFrame = new }
+        .contextMenu { menu() }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("本周精选，\(item.title)")
     }

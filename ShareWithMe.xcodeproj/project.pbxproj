@@ -27,6 +27,7 @@
 		C9C352EF2826CDB8584E1FDD /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F54F2FB39F385D7084BCCF74 /* RootView.swift */; };
 		D6C5B3956D8C0395CD98C1CE /* Glass.swift in Sources */ = {isa = PBXBuildFile; fileRef = D66D7A6E971C1C7C98A06C8C /* Glass.swift */; };
 		DDDD4E81272B2B036FEFCACF /* AnalysisTaskCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32F9BBCCFC0E04342E3F7E31 /* AnalysisTaskCenter.swift */; };
+		FB491B7867DBA7F958E0637F /* CardDetailTransition.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8459A51543C0BAE0685A3EF2 /* CardDetailTransition.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -49,6 +50,7 @@
 		4B6627D163B484D3843FFCA8 /* LinkItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkItem.swift; sourceTree = "<group>"; };
 		60B1C2A23C6F7360447B39F4 /* AnalysisTasksView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnalysisTasksView.swift; sourceTree = "<group>"; };
 		6906C2F7E61322BE6CD884AC /* AddLinkSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddLinkSheet.swift; sourceTree = "<group>"; };
+		8459A51543C0BAE0685A3EF2 /* CardDetailTransition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CardDetailTransition.swift; sourceTree = "<group>"; };
 		89EB03F7B5D40AEB8878E597 /* ShareWithMe.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = ShareWithMe.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		8BE72B6807B9351F4B9B758B /* ShareWithMeShare.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = ShareWithMeShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		8C6CF7535839319A7C71B3D7 /* Config.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Config.swift; sourceTree = "<group>"; };
@@ -98,6 +100,7 @@
 			children = (
 				6906C2F7E61322BE6CD884AC /* AddLinkSheet.swift */,
 				60B1C2A23C6F7360447B39F4 /* AnalysisTasksView.swift */,
+				8459A51543C0BAE0685A3EF2 /* CardDetailTransition.swift */,
 				F4A9689431431A2F0C590631 /* DetailView.swift */,
 				ADBB19652C1DB42FB2BCCC55 /* EditItemSheet.swift */,
 				91D6857B39F0B287C9F935B7 /* InsightsView.swift */,
@@ -274,6 +277,7 @@
 				DDDD4E81272B2B036FEFCACF /* AnalysisTaskCenter.swift in Sources */,
 				3B6B0E526D66FB8CAE32FC53 /* AnalysisTasksView.swift in Sources */,
 				13FA893DED12D8DF5EE9986A /* AppModel.swift in Sources */,
+				FB491B7867DBA7F958E0637F /* CardDetailTransition.swift in Sources */,
 				94D14390347BD3F2A936EDD9 /* Config.swift in Sources */,
 				9D3F043B1C1747B7DFF16068 /* DetailView.swift in Sources */,
 				1BCE714A3DD6D681A10AD791 /* EditItemSheet.swift in Sources */,

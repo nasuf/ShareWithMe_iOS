@@ -1,0 +1,436 @@
+import AVKit
+import SwiftUI
+
+enum SourceStudio {
+    static func openWebPage(_ item: LinkItem) {
+        let raw = item.finalURL.isEmpty ? item.sourceURL : item.finalURL
+        if let url = URL(string: raw) {
+            UIApplication.shared.open(url)
+        }
+    }
+}
+
+/// The detail page: a full-bleed cover with a glass sheet of content pulled
+/// up over it, a floating action bar, and the source and archive links.
+struct DetailSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dismiss) private var dismiss
+    let item: LinkItem
+    @State private var menuOpen = false
+    @State private var editing = false
+    @State private var confirmDelete = false
+    @State private var archiveOpen = false
+    @State private var scrollProgress: CGFloat = 0
+
+    private var live: LinkItem {
+        model.item(id: item.id) ?? model.items.first { $0.id == item.id } ?? item
+    }
+
+    private var cover: String {
+        let raw = live.imageURL?.trimmingCharacters(in: .whitespaces) ?? ""
+        return raw.isEmpty ? "" : BackendURL.resolveMedia(model.api.baseURL, raw)
+    }
+
+    var body: some View {
+        let tokens = AppTokens(brightness: scheme)
+        GeometryReader { proxy in
+            ZStack(alignment: .top) {
+                // The cover stays put while the sheet scrolls over it and
+                // settles back into focus when the sheet is pulled away.
+                CoverImage(urlString: cover)
+                    .frame(width: proxy.size.width, height: 420)
+                    .ignoresSafeArea(edges: .top)
+                    .overlay {
+                        LinearGradient(colors: [.black.opacity(0.28), .clear], startPoint: .top, endPoint: .center)
+                    }
+
+                ScrollView {
+                    VStack(spacing: 0) {
+                        Color.clear.frame(height: 300)
+                        sheetContent(tokens: tokens)
+                            .padding(.horizontal, 26)
+                            .padding(.top, 10)
+                            .padding(.bottom, 120)
+                            .frame(maxWidth: 780)
+                            .frame(maxWidth: .infinity)
+                            .background {
+                                UnevenRoundedRectangle(topLeadingRadius: 36, topTrailingRadius: 36, style: .continuous)
+                                    .fill(tokens.isDark ? tokens.sheetFill.opacity(0.86) : .white.opacity(0.82))
+                                    .background(.ultraThinMaterial, in: UnevenRoundedRectangle(topLeadingRadius: 36, topTrailingRadius: 36, style: .continuous))
+                                    .ignoresSafeArea(edges: .bottom)
+                            }
+                    }
+                }
+                .scrollIndicators(.hidden)
+
+                topBar(tokens: tokens)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 4)
+
+                VStack {
+                    Spacer()
+                    actionBar(tokens: tokens)
+                        .padding(.bottom, 14)
+                }
+            }
+        }
+        .task { await model.loadFull(item.id) }
+        .onChange(of: live.contentText) { _, _ in
+            // Full text arrived; the sheet re-renders from `live`.
+        }
+        .confirmationDialog("删除这条内容？", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("删除", role: .destructive) {
+                Task {
+                    if await model.delete(live) { dismiss() }
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("删除后会从资料库移除：\(live.title)")
+        }
+        .sheet(isPresented: $editing) {
+            EditItemSheet(item: live)
+                .presentationDetents([.medium, .large])
+                .presentationCornerRadius(30)
+        }
+        .sheet(isPresented: $archiveOpen) {
+            ArchiveViewer(item: live)
+        }
+    }
+
+    private func topBar(tokens: AppTokens) -> some View {
+        HStack(spacing: 8) {
+            GlassCircleButton(symbol: "chevron.left", accessibilityLabel: "返回", foreground: .white) { dismiss() }
+            Spacer()
+            HStack(spacing: 0) {
+                Button {
+                    Task { await model.refreshContent(live) }
+                } label: {
+                    Image(systemName: "arrow.clockwise").frame(width: 44, height: 44)
+                }
+                Button { menuOpen = true } label: {
+                    Image(systemName: "ellipsis").frame(width: 44, height: 44)
+                }
+                .popover(isPresented: $menuOpen, arrowEdge: .top) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        menuItem("square.and.pencil", "编辑收藏夹与关键词") { editing = true }
+                        menuItem(live.isArchived ? "tray.and.arrow.up" : "archivebox", live.isArchived ? "移回资料库" : "归档") {
+                            Task { await model.updateStatus(live, to: live.isArchived ? "active" : "archived") }
+                        }
+                        menuItem("sparkles", "重新生成 AI 分析") { Task { await model.reanalyze(live) } }
+                        Divider().padding(.vertical, 4)
+                        menuItem("trash", "删除", role: .destructive) { confirmDelete = true }
+                    }
+                    .padding(6)
+                    .frame(width: 240)
+                    .presentationCompactAdaptation(.popover)
+                }
+            }
+            .foregroundStyle(.white)
+            .liquidGlassCapsule(interactive: true)
+        }
+    }
+
+    private func menuItem(_ symbol: String, _ title: String, role: ButtonRole? = nil, action: @escaping () -> Void) -> some View {
+        Button(role: role) {
+            menuOpen = false
+            action()
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: symbol).frame(width: 22)
+                Text(title)
+                Spacer()
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 40)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private func sheetContent(tokens: AppTokens) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Capsule().fill(tokens.ink.opacity(0.16)).frame(width: 36, height: 5).frame(maxWidth: .infinity)
+                .padding(.bottom, 14)
+            byline(tokens: tokens)
+            Text(live.title)
+                .font(.system(size: 22, weight: .bold))
+                .tracking(-0.3)
+                .foregroundStyle(tokens.ink)
+                .textSelection(.enabled)
+                .padding(.top, 12)
+            summaryCard(tokens: tokens).padding(.top, 14)
+            if !live.keywords.isEmpty || !visibleEntities(live).isEmpty {
+                FlowTags(tags: live.keywords.map { ($0, false) } + visibleEntities(live).map { ($0, true) }) {
+                    editing = true
+                }
+                .padding(.top, 14)
+            }
+            SheetHeading("正文").padding(.top, 26)
+            ContentBody(item: model.item(id: live.id) ?? live, backendURL: model.api.baseURL)
+                .padding(.top, 12)
+            if !live.notes.trimmingCharacters(in: .whitespaces).isEmpty {
+                SheetHeading("我的备注").padding(.top, 28)
+                Text(live.notes).foregroundStyle(tokens.mutedInk).lineSpacing(4).padding(.top, 8)
+            }
+            SheetHeading("来源").padding(.top, 28)
+            sourceLinks(tokens: tokens).padding(.top, 10)
+        }
+    }
+
+    private func byline(tokens: AppTokens) -> some View {
+        let style = PlatformStyle.style(for: live.platform)
+        let author = live.author?.trimmingCharacters(in: .whitespaces) ?? ""
+        let date = live.publishedAt ?? live.createdAt
+        let chars = originalText(for: live).count
+        let meta = [style.label, date.formatted(.dateTime.month().day()), chars > 0 ? "\(chars) 字" : nil]
+            .compactMap { $0 }.joined(separator: " · ")
+        return HStack(spacing: 10) {
+            if author.isEmpty {
+                PlatformBrandMark(platform: live.platform, size: 34)
+            } else {
+                Text(String(author.prefix(1)).uppercased())
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(style.color)
+                    .frame(width: 34, height: 34)
+                    .background(style.softColor, in: Circle())
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(author.isEmpty ? style.label : author)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(tokens.ink)
+                    .lineLimit(1)
+                Text(meta).font(.system(size: 12)).foregroundStyle(tokens.mutedInk)
+            }
+            Spacer()
+            if !live.category.trimmingCharacters(in: .whitespaces).isEmpty {
+                Text(live.category)
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(tokens.accent)
+                    .lineLimit(1)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(tokens.accent.opacity(0.1), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+        }
+    }
+
+    private func summaryCard(tokens: AppTokens) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("AI 摘要", systemImage: "sparkles")
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(tokens.accent)
+            if live.analysisPending {
+                Text("AI 分析中…").font(.system(size: 14)).foregroundStyle(tokens.mutedInk)
+            } else {
+                Text(live.summary.isEmpty ? "暂时没有摘要" : live.summary)
+                    .font(.system(size: 14.5))
+                    .foregroundStyle(tokens.ink)
+                    .lineSpacing(4)
+                    .textSelection(.enabled)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(EdgeInsets(top: 12, leading: 14, bottom: 13, trailing: 14))
+        .background(tokens.accent.opacity(0.07), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(tokens.accent.opacity(0.12))
+        }
+    }
+
+    private func sourceLinks(tokens: AppTokens) -> some View {
+        VStack(spacing: 0) {
+            sourceRow(
+                leading: { PlatformBrandMark(platform: live.platform, size: 30, flat: true) },
+                title: "原网页",
+                subtitle: live.host.isEmpty ? PlatformStyle.style(for: live.platform).label : live.host,
+                trailing: "arrow.up.right",
+                action: { SourceStudio.openWebPage(live) }
+            )
+            Divider().padding(.leading, 56)
+            sourceRow(
+                leading: {
+                    Image(systemName: "photo.on.rectangle")
+                        .font(.system(size: 15))
+                        .foregroundStyle(tokens.accent)
+                        .frame(width: 30, height: 30)
+                        .background(tokens.accentSoft, in: RoundedRectangle(cornerRadius: 8.4, style: .continuous))
+                },
+                title: "存档快照",
+                subtitle: live.archive == nil
+                    ? "尚未存档，可生成整页截图"
+                    : "已保存存档快照",
+                trailing: "chevron.right",
+                action: { archiveOpen = true }
+            )
+        }
+        .background(tokens.isDark ? tokens.sheetFill : .white.opacity(0.7), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(tokens.line, lineWidth: 0.6)
+        }
+    }
+
+    private func sourceRow(leading: () -> some View, title: String, subtitle: String, trailing: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                leading()
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.system(size: 15, weight: .semibold))
+                    Text(subtitle).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer()
+                Image(systemName: trailing).font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func actionBar(tokens: AppTokens) -> some View {
+        HStack(spacing: 4) {
+            Button { editing = true } label: { Image(systemName: "square.and.pencil").frame(width: 44, height: 44) }
+                .foregroundStyle(tokens.mutedInk)
+            Button {
+                Task { await model.updateStatus(live, to: live.isFavorite ? "active" : "favorite") }
+            } label: {
+                Image(systemName: live.isFavorite ? "star.fill" : "star").frame(width: 44, height: 44)
+            }
+            .foregroundStyle(live.isFavorite ? Color(red: 0.88, green: 0.63, blue: 0) : tokens.mutedInk)
+            Button {
+                SourceStudio.openWebPage(live)
+            } label: {
+                Label("打开原文", systemImage: "arrow.up.right")
+                    .font(.system(size: 15, weight: .semibold))
+                    .labelStyle(TrailingIconLabelStyle())
+                    .padding(.horizontal, 18)
+                    .frame(height: 46)
+                    .background(tokens.accent, in: Capsule())
+                    .foregroundStyle(.white)
+            }
+            .padding(.leading, 4)
+        }
+        .padding(5)
+        .liquidGlassCapsule(interactive: false)
+    }
+}
+
+struct TrailingIconLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 6) {
+            configuration.title
+            configuration.icon
+        }
+    }
+}
+
+struct SheetHeading: View {
+    let label: String
+    init(_ label: String) { self.label = label }
+    var body: some View {
+        Text(label).font(.system(size: 16, weight: .bold))
+    }
+}
+
+private struct FlowTags: View {
+    let tags: [(String, Bool)]
+    var onAdd: () -> Void
+
+    var body: some View {
+        FlowLayout(spacing: 6) {
+            ForEach(Array(tags.enumerated()), id: \.offset) { _, tag in
+                Text(tag.0)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(tag.1 ? .secondary : Color.accentColor)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(tag.1 ? Color.primary.opacity(0.05) : Color.accentColor.opacity(0.09), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            Button(action: onAdd) {
+                Image(systemName: "plus")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(Color.accentColor)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Color.accentColor.opacity(0.09), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+        }
+    }
+}
+
+/// Entities worth showing: not the platform, the folder or one of the
+/// keywords again, and unique.
+func visibleEntities(_ item: LinkItem) -> [String] {
+    let reserved = Set(
+        [item.platform, item.category] + item.keywords
+    ).map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+    var seen = Set<String>()
+    return item.entities.compactMap { entity in
+        let value = entity.trimmingCharacters(in: .whitespaces)
+        guard !value.isEmpty, !reserved.contains(value.lowercased()), seen.insert(value.lowercased()).inserted else { return nil }
+        return value
+    }
+}
+
+func originalText(for item: LinkItem) -> String {
+    if !item.contentText.isEmpty { return item.contentText }
+    return item.summaryDescription
+}
+
+/// The article body. The Flutter build rendered a rich block stream from the
+/// backend; native keeps the readable plain text and falls back to the
+/// summary when the body is still being fetched.
+struct ContentBody: View {
+    let item: LinkItem
+    let backendURL: String
+
+    var body: some View {
+        let text = originalText(for: item)
+        if text.isEmpty {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("正文加载中…").font(.footnote).foregroundStyle(.secondary)
+            }
+        } else {
+            Text(text)
+                .font(.system(size: 16))
+                .foregroundStyle(.primary)
+                .lineSpacing(6)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+/// The archive screenshot, zoomable.
+struct ArchiveViewer: View {
+    let item: LinkItem
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let raw = item.archive?.imageURL, let url = URL(string: BackendURL.resolveMedia(model.api.baseURL, raw)) {
+                    ScrollView([.horizontal, .vertical]) {
+                        AsyncImage(url: url) { image in
+                            image.resizable().scaledToFit()
+                        } placeholder: {
+                            ProgressView().frame(maxWidth: .infinity).padding(.vertical, 80)
+                        }
+                    }
+                } else {
+                    ContentUnavailableView("尚未存档", systemImage: "photo.on.rectangle", description: Text("原链接当前还没有可用的整页截图。"))
+                }
+            }
+            .navigationTitle("存档快照")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { Button("完成") { dismiss() } }
+            }
+        }
+    }
+}

@@ -1,0 +1,72 @@
+name: ShareWithMe
+options:
+  bundleIdPrefix: com.sharewithme
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+  bundleIdPrefix: com.sharewithme
+  developmentLanguage: zh-Hans
+  generateEmptyDirectories: true
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    SWIFT_STRICT_CONCURRENCY: minimal
+targets:
+  ShareWithMe:
+    type: application
+    platform: iOS
+    sources:
+      - path: ShareWithMeNative
+        excludes:
+          - "Resources/**"
+    resources:
+      - path: ShareWithMeNative/Resources
+        excludes:
+          - "platform_icons/**"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.sharewithme.shareWithMe
+        PRODUCT_NAME: ShareWithMe
+        MARKETING_VERSION: "2.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        INFOPLIST_FILE: ShareWithMeNative/Resources/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_KEY_CFBundleDisplayName: ShareWithMe
+        CODE_SIGN_ENTITLEMENTS: ShareWithMeNative/Resources/ShareWithMe.entitlements
+        TARGETED_DEVICE_FAMILY: "1,2"
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        CUSTOM_GROUP_ID: group.com.sharewithme.shareWithMe
+  ShareWithMeShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ShareExtension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.sharewithme.shareWithMe.ShareExtension
+        PRODUCT_NAME: ShareWithMeShare
+        INFOPLIST_FILE: ShareExtension/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_KEY_CFBundleDisplayName: ShareWithMe
+        CODE_SIGN_ENTITLEMENTS: ShareExtension/ShareWithMeShare.entitlements
+        SKIP_INSTALL: YES
+        CUSTOM_GROUP_ID: group.com.sharewithme.shareWithMe
+    dependencies:
+      - target: ShareWithMe
+        embed: true
+schemes:
+  ShareWithMe:
+    build:
+      targets:
+        ShareWithMe: all
+    run:
+      config: Debug
+    archive:
+      config: Release

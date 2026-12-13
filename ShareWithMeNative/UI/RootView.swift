@@ -48,6 +48,9 @@ struct RootView: View {
                 TopToolbar(
                     searchOpen: $model.searchOpen,
                     query: $model.query,
+                    showsFilter: model.tab == .library,
+                    filtersActive: model.statusFilter != .active || model.sortMode != .newest || !model.platform.isEmpty,
+                    filter: { model.filterOpen = true },
                     add: { addLinkPresented = true }
                 )
                 .frame(maxHeight: .infinity, alignment: .top)
@@ -100,7 +103,12 @@ struct RootView: View {
 struct TopToolbar: View {
     @Binding var searchOpen: Bool
     @Binding var query: String
+    /// Filter & sort lives at the leading edge, opposite search and add.
+    var showsFilter = false
+    var filtersActive = false
+    var filter: () -> Void = {}
     var add: () -> Void
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         HStack(spacing: 10) {
@@ -130,6 +138,15 @@ struct TopToolbar: View {
                 .liquidGlassCapsule(interactive: true)
                 .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .trailing)))
             } else {
+                if showsFilter {
+                    GlassCircleButton(
+                        symbol: "line.3.horizontal.decrease",
+                        accessibilityLabel: "筛选与排序",
+                        foreground: filtersActive ? AppTokens(brightness: scheme).accent : nil,
+                        action: filter
+                    )
+                    .transition(.opacity)
+                }
                 Spacer()
                 GlassCircleButton(symbol: "magnifyingglass", accessibilityLabel: "搜索收藏") {
                     withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) { searchOpen = true }

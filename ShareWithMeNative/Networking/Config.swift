@@ -33,6 +33,7 @@ enum SettingsStore {
     private static let tokenKey = "share.apiToken"
     private static let themeKey = "share.themeMode"
     private static let lastClipboardKey = "share.lastClipboardImport"
+    private static let lastClipboardChangeKey = "share.lastClipboardChangeCount"
 
     static var defaults: UserDefaults {
         UserDefaults(suiteName: suiteName) ?? .standard
@@ -56,6 +57,14 @@ enum SettingsStore {
     static var lastClipboardImport: String? {
         get { defaults.string(forKey: lastClipboardKey) }
         set { defaults.set(newValue, forKey: lastClipboardKey) }
+    }
+
+    /// The pasteboard's change count when the app last looked at it. Reading
+    /// the count never shows the paste prompt, so an unchanged clipboard is
+    /// skipped without asking.
+    static var lastClipboardChangeCount: Int {
+        get { defaults.integer(forKey: lastClipboardChangeKey) }
+        set { defaults.set(newValue, forKey: lastClipboardChangeKey) }
     }
 }
 

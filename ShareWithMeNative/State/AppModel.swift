@@ -84,6 +84,8 @@ final class AppModel {
     // The library's search field appears on demand from the tab bar's
     // magnifier and stays while a query is active.
     var searchOpen = false
+    /// The library's filter & sort sheet, opened from the top toolbar.
+    var filterOpen = false
     /// Whether the folder bar has scrolled to its pinned spot (drives the
     /// frosted band under it).
     var pinned = false
@@ -112,6 +114,9 @@ final class AppModel {
     private var refreshSeq = 0
     private var queryTask: Task<Void, Never>?
     private var clipboardInFlight = false
+    /// Set once the first library load is done; the clipboard waits for it
+    /// so a paste prompt never sits in front of an empty page.
+    private var bootstrapped = false
     private let handledClipboard = HandledClipboard()
 
     init() {
@@ -138,6 +143,10 @@ final class AppModel {
 
     func bootstrap() async {
         await refresh()
+        bootstrapped = true
+        #if DEBUG
+        print("clipboard-debug: library loaded, items", items.count)
+        #endif
         await maybeImportClipboard()
     }
 
@@ -412,20 +421,57 @@ final class AppModel {
     /// Reads the clipboard and, if it holds a not-yet-seen link, analyzes it
     /// in the background — no confirmation tap.
     func maybeImportClipboard() async {
-        guard !clipboardInFlight else { return }
+        guard bootstrapped, !clipboardInFlight else { return }
         clipboardInFlight = true
         defer { clipboardInFlight = false }
         if handledClipboard.last == nil, let saved = SettingsStore.lastClipboardImport {
             handledClipboard.seed(saved)
         }
-        guard UIPasteboard.general.hasStrings,
-              let text = UIPasteboard.general.string,
+        // Only reading the text shows iOS's paste prompt. The change count,
+        // `hasStrings` and pattern detection don't, so ask only when the
+        // clipboard changed since last time and actually holds a link.
+        let board = UIPasteboard.general
+        let count = board.changeCount
+        guard count != SettingsStore.lastClipboardChangeCount else {
+            #if DEBUG
+            print("clipboard-debug: unchanged, skip")
+            #endif
+            return
+        }
+        SettingsStore.lastClipboardChangeCount = count
+        guard board.hasStrings, await Self.clipboardHoldsLink() else {
+            #if DEBUG
+            print("clipboard-debug: no link, skip")
+            #endif
+            return
+        }
+        #if DEBUG
+        print("clipboard-debug: link detected, reading")
+        #endif
+        // The read waits on the prompt; off the main actor the library keeps
+        // drawing and scrolling behind it.
+        let text = await Task.detached(priority: .userInitiated) { UIPasteboard.general.string }.value
+        guard let text,
               let url = LinkScanner.firstURL(in: text),
               !handledClipboard.contains(url)
         else { return }
+        #if DEBUG
+        print("clipboard-debug: read", url)
+        if UserDefaults.standard.bool(forKey: "clipboardDryRun") { return }
+        #endif
         handledClipboard.insert(url)
         SettingsStore.lastClipboardImport = url
         await analyzeSharedText(url, sourceApp: "clipboard")
+    }
+
+    /// Whether the clipboard looks like it holds a link, without reading it.
+    private static func clipboardHoldsLink() async -> Bool {
+        await withCheckedContinuation { continuation in
+            UIPasteboard.general.detectPatterns(for: [\.probableWebURL, \.links]) { result in
+                let found = (try? result.get()) ?? []
+                continuation.resume(returning: !found.isEmpty)
+            }
+        }
     }
 
     /// Links handed over by the share extension through the App Group.

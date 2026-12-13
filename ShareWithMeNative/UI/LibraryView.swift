@@ -7,7 +7,6 @@ struct LibraryView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var scheme
     var tabBarHeight: CGFloat
-    @State private var filterSheet = false
     @State private var actionsItem: LinkItem?
     @State private var editingItem: LinkItem?
     @State private var detailItem: OpenDetailRequest?
@@ -114,6 +113,8 @@ struct LibraryView: View {
                         }
                     )
                     .padding(.horizontal, 16)
+                    // Breathing room between the folder bar and the first row of cards.
+                    .padding(.top, 14)
                     .coordinateSpace(name: cardSpace)
                 }
             }
@@ -125,7 +126,7 @@ struct LibraryView: View {
         .scrollIndicators(.hidden)
         .scrollContentBackground(.hidden)
         .refreshable { await model.refresh() }
-        .sheet(isPresented: $filterSheet) { LibraryFilterSheet() }
+        .sheet(isPresented: Binding(get: { model.filterOpen }, set: { model.filterOpen = $0 })) { LibraryFilterSheet() }
         .sheet(item: $actionsItem) { item in ItemActionsSheet(item: item, edit: { editingItem = item }) }
         .sheet(item: $editingItem) { item in EditItemSheet(item: item) }
         // Xiaohongshu-style: the tapped card itself zooms into the page;
@@ -210,7 +211,6 @@ struct LibraryView: View {
     }
 
     private func header(tokens: AppTokens) -> some View {
-        let filtersActive = model.statusFilter != .active || model.sortMode != .newest || !model.platform.isEmpty
         // Over the hero's image the title needs light ink and a soft shadow,
         // like the cover type on iOS's own cards.
         let onHero = featured != nil
@@ -225,9 +225,6 @@ struct LibraryView: View {
             }
             .zIndex(1)
             Spacer()
-            GlassCircleButton(symbol: "line.3.horizontal.decrease", accessibilityLabel: "筛选与排序", foreground: filtersActive ? tokens.accent : nil) {
-                filterSheet = true
-            }
         }
         .padding(.horizontal, 20)
         .padding(.top, 34)

@@ -86,6 +86,8 @@ final class AppModel {
     var searchOpen = false
     /// The library's filter & sort sheet, opened from the top toolbar.
     var filterOpen = false
+    /// Items kept off the top of the library ("不再显示在顶部").
+    private(set) var heroHidden = SettingsStore.heroHiddenIDs
     /// Whether the folder bar has scrolled to its pinned spot (drives the
     /// frosted band under it).
     var pinned = false
@@ -378,6 +380,11 @@ final class AppModel {
         await refresh()
     }
 
+    func hideFromHero(_ item: LinkItem) {
+        heroHidden.insert(item.id)
+        SettingsStore.heroHiddenIDs = heroHidden
+    }
+
     func delete(_ item: LinkItem) async -> Bool {
         do {
             try await api.deleteItem(id: item.id)
@@ -408,6 +415,17 @@ final class AppModel {
         guard let updated = try? await api.refreshContent(id: item.id) else { return }
         fullItems[item.id] = updated
         replace(updated)
+    }
+
+    /// Marks the item read right away (the home page re-picks its lead),
+    /// then tells the backend. A failed call is retried on the next open.
+    func markOpened(_ item: LinkItem) async {
+        let now = Date()
+        if let index = items.firstIndex(where: { $0.id == item.id }) { items[index].openedAt = now }
+        fullItems[item.id]?.openedAt = now
+        guard let updated = try? await api.markOpened(id: item.id) else { return }
+        if let index = items.firstIndex(where: { $0.id == item.id }) { items[index].openedAt = updated.openedAt }
+        fullItems[item.id]?.openedAt = updated.openedAt
     }
 
     private func replace(_ updated: LinkItem) {

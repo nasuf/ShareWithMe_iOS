@@ -34,6 +34,7 @@ enum SettingsStore {
     private static let themeKey = "share.themeMode"
     private static let lastClipboardKey = "share.lastClipboardImport"
     private static let lastClipboardChangeKey = "share.lastClipboardChangeCount"
+    private static let heroHiddenKey = "share.heroHiddenIDs"
 
     static var defaults: UserDefaults {
         UserDefaults(suiteName: suiteName) ?? .standard
@@ -65,6 +66,12 @@ enum SettingsStore {
     static var lastClipboardChangeCount: Int {
         get { defaults.integer(forKey: lastClipboardChangeKey) }
         set { defaults.set(newValue, forKey: lastClipboardChangeKey) }
+    }
+
+    /// Items the user asked never to show at the top of the library again.
+    static var heroHiddenIDs: Set<String> {
+        get { Set(defaults.stringArray(forKey: heroHiddenKey) ?? []) }
+        set { defaults.set(newValue.sorted(), forKey: heroHiddenKey) }
     }
 }
 

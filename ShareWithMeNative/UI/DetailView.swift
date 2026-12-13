@@ -76,7 +76,13 @@ struct DetailSheet: View {
                 // settles back into focus when the sheet is pulled away.
                 // The cover sits behind the sheet and softens as the sheet is
                 // scrolled up over it, the way iOS's own cards do.
-                CoverImage(urlString: cover)
+                Group {
+                    if cover.isEmpty {
+                        PlatformTextCover(platform: live.platform, markOffset: insets.top + 40)
+                    } else {
+                        CoverImage(urlString: cover)
+                    }
+                }
                     .frame(width: proxy.size.width, height: 460 + insets.top)
                     .blur(radius: 22 * scrollProgress)
                     .scaleEffect(1 + 0.06 * scrollProgress)
@@ -171,6 +177,7 @@ struct DetailSheet: View {
             including: nativeZoom ? .subviews : .all
         )
         .task { await model.loadFull(item.id) }
+        .task { await model.markOpened(item) }
         .onChange(of: live.contentText) { _, _ in
             // Full text arrived; the sheet re-renders from `live`.
         }

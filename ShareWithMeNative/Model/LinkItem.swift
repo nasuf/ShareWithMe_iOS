@@ -34,6 +34,8 @@ struct LinkItem: Identifiable, Hashable, Sendable {
     var blocks: [ContentBlock]
     var sourceFacts: [SourceFact]
     var extractionStatus: String?
+    /// When the detail page was last opened; nil means never read.
+    var openedAt: Date?
 
     var isFavorite: Bool { status == "favorite" }
     var isArchived: Bool { status == "archived" }
@@ -309,6 +311,7 @@ extension LinkItem: Decodable {
         blocks = LinkItem.decodeBlocks(container, key: key("original_content"))
         sourceFacts = (try? container.decodeIfPresent([SourceFact].self, forKey: key("source_facts"))) ?? []
         extractionStatus = (try? container.decodeIfPresent(ExtractionState.self, forKey: key("extraction")))?.status
+        openedAt = container.lenientDate(key("opened_at"))
 
         // Slim list rows omit the body; fall back to the plain text when the
         // block stream is missing.

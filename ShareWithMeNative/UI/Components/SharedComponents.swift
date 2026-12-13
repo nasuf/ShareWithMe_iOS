@@ -144,6 +144,32 @@ final class CoverCache: @unchecked Sendable {
     }
 }
 
+/// A cover drawn from the platform's colour, for items saved without an
+/// image. The library's top item and its detail page draw the same one, so
+/// the zoom between them is one continuous surface.
+struct PlatformTextCover: View {
+    let platform: String
+    /// How far down the faint platform symbol sits.
+    var markOffset: CGFloat = 0
+
+    var body: some View {
+        let style = PlatformStyle.style(for: platform)
+        LinearGradient(
+            colors: [style.color, style.color.mix(with: .black, by: 0.45)],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+        .overlay(alignment: .topTrailing) {
+            Image(systemName: style.symbol)
+                .font(.system(size: 150, weight: .bold))
+                .foregroundStyle(.white.opacity(0.1))
+                .rotationEffect(.degrees(-12))
+                .offset(x: 30, y: markOffset)
+        }
+        .clipped()
+    }
+}
+
 /// A remote cover with the app's fallback treatment.
 struct CoverImage: View {
     let urlString: String?

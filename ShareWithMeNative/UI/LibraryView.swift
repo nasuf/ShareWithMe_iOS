@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// The library: a two-column waterfall of cards, the week's hero on top, and
+/// The library: a two-column waterfall of cards, one item on top, and
 /// the folder bar pinned under the header while the list scrolls.
 struct LibraryView: View {
     @Environment(AppModel.self) private var model
@@ -24,25 +24,33 @@ struct LibraryView: View {
         return BackendURL.resolveMedia(model.api.baseURL, raw)
     }
 
-    private var featured: LinkItem? {
+    /// While a detail page is up (and until it has shrunk back), the top of
+    /// the library keeps the item it showed when the page opened, so marking
+    /// the page as opened does not swap the hero out from under the transition.
+    @State private var heroHold: String?
+
+    private var hero: HeroPick? {
         let filtered = !model.query.isEmpty || !model.category.isEmpty || !model.platform.isEmpty
         guard !filtered else { return nil }
-        let withCover = model.items.filter { !coverURL($0).isEmpty }
-        guard !withCover.isEmpty else { return nil }
-        let weekAgo = Date().addingTimeInterval(-7 * 86_400)
-        let recent = withCover.filter { $0.createdAt > weekAgo }
-        let pool = recent.isEmpty ? withCover : recent
-        return pool.max { $0.importanceScore < $1.importanceScore }
+        let now = Date()
+        if let heroHold, let held = model.items.first(where: { $0.id == heroHold }) {
+            return HeroPick.describe(held, now: now)
+        }
+        return HeroPick.choose(from: model.items.filter { !model.heroHidden.contains($0.id) }, now: now)
     }
 
+    private var featured: LinkItem? { hero?.item }
+
     private var gridItems: [LinkItem] {
-        model.items.filter { $0.id != featured?.id }
+        let featuredID = featured?.id
+        return model.items.filter { $0.id != featuredID }
     }
 
     /// Screen-space frame of each card, so the detail page can grow out of it.
     private let cardSpace = "library-cards"
 
     private func open(_ item: LinkItem, from rect: CGRect?, radius: CGFloat = 16) {
+        heroHold = featured?.id
         detailItem = OpenDetailRequest(item: item, origin: rect, originRadius: radius)
     }
 
@@ -59,7 +67,8 @@ struct LibraryView: View {
                 }
                 // The hero runs edge to edge under the status bar and the
                 // title, fading into the page, instead of sitting as a card.
-                if let featured {
+                if let hero {
+                    let featured = hero.item
                     // The hero starts at the very top of the page, under the
                     // status bar and the title; its content is laid out
                     // beneath the pinned title rather than overlapping it.
@@ -71,6 +80,8 @@ struct LibraryView: View {
                         FeaturedHero(
                             item: featured,
                             cover: coverURL(featured),
+                            badge: hero.label,
+                            badgeSymbol: hero.symbol,
                             onOpen: { rect in open(featured, from: rect, radius: 0) },
                             menu: { AnyView(itemMenu(featured)) },
                             topInset: 168
@@ -79,7 +90,7 @@ struct LibraryView: View {
                         .frame(width: geo.size.width, height: geo.size.height + lift)
                         .offset(y: -lift)
                     }
-                    .frame(height: 620)
+                    .frame(height: 480)
                     .padding(.top, -152)
                     .zIndex(-1)
                 }
@@ -132,7 +143,9 @@ struct LibraryView: View {
         // Xiaohongshu-style: the tapped card itself zooms into the page;
         // dragging the page down or swiping from the edge shrinks it back
         // into the same card, following the finger.
-        .fullScreenCover(item: $detailItem) { request in
+        .fullScreenCover(item: $detailItem, onDismiss: {
+            withAnimation(.smooth) { heroHold = nil }
+        }) { request in
             DetailSheet(item: request.item, nativeZoom: true)
                 .navigationTransition(.zoom(sourceID: request.item.id, in: zoomSpace))
         }
@@ -205,6 +218,9 @@ struct LibraryView: View {
         }
         Button { Task { await model.reanalyze(item) } } label: {
             Label("重新生成 AI 分析", systemImage: "sparkles")
+        }
+        Button { withAnimation(.smooth) { model.hideFromHero(item) } } label: {
+            Label("不再显示在顶部", systemImage: "eye.slash")
         }
         Divider()
         Button(role: .destructive) { confirmDelete = item } label: { Label("删除", systemImage: "trash") }
@@ -374,5 +390,49 @@ struct FolderChip: View {
         }
         .buttonStyle(PressableStyle(scale: 0.95))
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+/// The one item at the top of the library and why it is there: something
+/// saved in the last day, else the oldest item never opened, else the one
+/// opened longest ago, brought back for another look.
+struct HeroPick {
+    let item: LinkItem
+    let label: String
+    let symbol: String
+
+    static func choose(from items: [LinkItem], now: Date) -> HeroPick? {
+        let fresh = items.filter { now.timeIntervalSince($0.createdAt) < 86_400 }
+        let pick = fresh.max { $0.createdAt < $1.createdAt }
+            ?? items.filter { $0.openedAt == nil }.min { $0.createdAt < $1.createdAt }
+            ?? items.min { ($0.openedAt ?? .distantPast) < ($1.openedAt ?? .distantPast) }
+        return pick.map { describe($0, now: now) }
+    }
+
+    static func describe(_ item: LinkItem, now: Date) -> HeroPick {
+        if now.timeIntervalSince(item.createdAt) < 86_400 {
+            return HeroPick(item: item, label: "刚刚收藏 · \(age(of: item.createdAt, now: now))", symbol: "sparkles")
+        }
+        if item.openedAt == nil {
+            return HeroPick(item: item, label: "还没看 · 收藏于 \(day(item.createdAt, now: now))", symbol: "eye.slash")
+        }
+        return HeroPick(item: item, label: "重温 · \(age(of: item.createdAt, now: now))", symbol: "arrow.counterclockwise")
+    }
+
+    static func age(of date: Date, now: Date) -> String {
+        let seconds = max(now.timeIntervalSince(date), 0)
+        switch seconds {
+        case ..<3_600: return "\(max(Int(seconds / 60), 1)) 分钟前"
+        case ..<86_400: return "\(Int(seconds / 3_600)) 小时前"
+        case ..<(30 * 86_400): return "\(Int(seconds / 86_400)) 天前"
+        case ..<(365 * 86_400): return "\(Int(seconds / (30 * 86_400))) 个月前"
+        default: return "\(Int(seconds / (365 * 86_400))) 年前"
+        }
+    }
+
+    private static func day(_ date: Date, now: Date) -> String {
+        let calendar = Calendar(identifier: .gregorian)
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        let sameYear = parts.year == calendar.component(.year, from: now)
+        return (sameYear ? "" : "\(parts.year ?? 0)年") + "\(parts.month ?? 0)月\(parts.day ?? 0)日"
     }
 }

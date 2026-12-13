@@ -142,6 +142,11 @@ struct APIClient: Sendable {
         try await decode(LinkItem.self, from: request("PATCH", "/api/items/\(id.addingPercentEncodingForPath)/status", json: ["status": status]))
     }
 
+    /// Records that the detail page was opened; returns the updated item.
+    func markOpened(id: String) async throws -> LinkItem {
+        try await decode(LinkItem.self, from: request("POST", "/api/items/\(id.addingPercentEncodingForPath)/opened"))
+    }
+
     func updateItem(id: String, category: String, keywords: [String], notes: String) async throws -> LinkItem {
         try await decode(LinkItem.self, from: request(
             "PATCH", "/api/items/\(id.addingPercentEncodingForPath)",

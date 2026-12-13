@@ -101,12 +101,15 @@ struct LibraryCard: View {
     }
 }
 
-/// The week's hero. Unlike a card it runs edge to edge under the status bar
+/// The item on top of the library. Unlike a card it runs edge to edge under the status bar
 /// and the page title, so the top of the library opens on the image itself and
 /// fades into the page below.
 struct FeaturedHero: View {
     let item: LinkItem
     let cover: String
+    /// Why this item is on top, e.g. "还没看 · 收藏于 11月2日".
+    var badge: String
+    var badgeSymbol: String
     /// Receives the hero's screen frame when tapped.
     var onOpen: (CGRect) -> Void
     var menu: () -> AnyView
@@ -127,8 +130,12 @@ struct FeaturedHero: View {
         } label: {
             ZStack(alignment: .bottomLeading) {
                 ZStack {
-                    CoverImage(urlString: cover)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if cover.isEmpty {
+                        PlatformTextCover(platform: item.platform, markOffset: topInset - 20)
+                    } else {
+                        CoverImage(urlString: cover)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
                     // Top scrim keeps the status bar and title legible on light images.
                     LinearGradient(
                         stops: [
@@ -160,13 +167,14 @@ struct FeaturedHero: View {
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.92))
                         .lineLimit(1)
-                    Text(item.title)
-                        .font(.system(size: 24, weight: .bold))
+                    // Without a cover the title is the cover, set large.
+                    Text(item.title.isEmpty ? item.sourceURL : item.title)
+                        .font(.system(size: cover.isEmpty ? 30 : 24, weight: .bold))
                         .foregroundStyle(.white)
                         .lineSpacing(3)
-                        .lineLimit(2)
+                        .lineLimit(cover.isEmpty ? 4 : 2)
                         .shadow(color: .black.opacity(0.35), radius: 6)
-                    Label("本周精选", systemImage: "sparkles")
+                    Label(badge, systemImage: badgeSymbol)
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.95))
                         .padding(.top, 2)
@@ -184,7 +192,7 @@ struct FeaturedHero: View {
         } action: { new in screenFrame = new }
         .contextMenu { menu() }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("本周精选，\(item.title)")
+        .accessibilityLabel("\(badge)，\(item.title)")
     }
 }
 

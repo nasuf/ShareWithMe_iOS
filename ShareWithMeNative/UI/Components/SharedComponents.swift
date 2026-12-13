@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// A platform badge: the real logo where we ship one, otherwise the brand
 /// colour with a matching SF Symbol.
@@ -100,29 +101,84 @@ func chineseDateLabel(_ date: Date) -> String {
     return "\(month)月\(day)日 星期\(weekday)"
 }
 
+/// Covers already downloaded this session, keyed by URL. A card and the
+/// detail page it zooms into share one entry, so the page draws the card's
+/// image on its very first frame instead of loading it again.
+final class CoverCache: @unchecked Sendable {
+    static let shared = CoverCache()
+    private let images = NSCache<NSString, UIImage>()
+    private var inFlight: [String: Task<UIImage?, Never>] = [:]
+    private let lock = NSLock()
+
+    init() {
+        images.totalCostLimit = 160 * 1024 * 1024
+    }
+
+    func cached(_ key: String) -> UIImage? {
+        images.object(forKey: key as NSString)
+    }
+
+    func load(_ key: String) async -> UIImage? {
+        if let hit = cached(key) { return hit }
+        // Two views asking for the same cover share one download.
+        let task: Task<UIImage?, Never> = lock.withLock {
+            if let existing = inFlight[key] { return existing }
+            let created = Task<UIImage?, Never>.detached(priority: .userInitiated) {
+                guard let url = URL(string: key),
+                      let (data, _) = try? await URLSession.shared.data(from: url),
+                      let image = UIImage(data: data)
+                else { return nil }
+                // Decode off the main thread so the first draw is instant.
+                return image.preparingForDisplay() ?? image
+            }
+            inFlight[key] = created
+            return created
+        }
+        let image = await task.value
+        lock.withLock { inFlight[key] = nil }
+        if let image {
+            let cost = Int(image.size.width * image.size.height * image.scale * image.scale * 4)
+            images.setObject(image, forKey: key as NSString, cost: cost)
+        }
+        return image
+    }
+}
+
 /// A remote cover with the app's fallback treatment.
 struct CoverImage: View {
     let urlString: String?
     var contentMode: ContentMode = .fill
+    @State private var loaded: UIImage?
+    @State private var loadedKey: String?
+    @State private var failed = false
 
     var body: some View {
+        // Read the cache synchronously: a cover already shown elsewhere is
+        // drawn on the first frame, with no placeholder in between.
+        let image = (loadedKey == urlString ? loaded : nil) ?? urlString.flatMap { CoverCache.shared.cached($0) }
+        let valid = urlString.flatMap { URL(string: $0) } != nil
         Color.clear
             .overlay {
-                if let urlString, let url = URL(string: urlString) {
-                    AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.25))) { phase in
-                        if let image = phase.image {
-                            image.resizable().aspectRatio(contentMode: contentMode)
-                        } else if phase.error != nil {
-                            fallback
-                        } else {
-                            fallback.shimmering()
-                        }
-                    }
-                } else {
+                if let image {
+                    Image(uiImage: image).resizable().aspectRatio(contentMode: contentMode)
+                } else if failed || !valid {
                     fallback
+                } else {
+                    fallback.shimmering()
                 }
             }
             .clipped()
+            .task(id: urlString) {
+                failed = false
+                guard let key = urlString, !key.isEmpty, CoverCache.shared.cached(key) == nil else { return }
+                let result = await CoverCache.shared.load(key)
+                guard !Task.isCancelled else { return }
+                withAnimation(.easeOut(duration: 0.25)) {
+                    loaded = result
+                    loadedKey = key
+                    failed = result == nil
+                }
+            }
     }
 
     private var fallback: some View {

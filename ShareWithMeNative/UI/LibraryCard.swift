@@ -126,28 +126,34 @@ struct FeaturedHero: View {
             if screenFrame.width > 0 { onOpen(screenFrame) }
         } label: {
             ZStack(alignment: .bottomLeading) {
-                CoverImage(urlString: cover)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                // The page fades in over the bottom of the image.
-                LinearGradient(
-                    stops: [
-                        .init(color: .clear, location: 0.45),
-                        .init(color: AppTokens(brightness: scheme).backdropGradient[0].opacity(0.55), location: 0.78),
-                        .init(color: AppTokens(brightness: scheme).backdropGradient[0], location: 0.97),
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                // Top scrim keeps the status bar and title legible on light images.
-                LinearGradient(
-                    stops: [
-                        .init(color: .black.opacity(scheme == .dark ? 0.45 : 0.26), location: 0),
-                        .init(color: .black.opacity(0.08), location: 0.35),
-                        .init(color: .clear, location: 0.55),
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
+                ZStack {
+                    CoverImage(urlString: cover)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    // Top scrim keeps the status bar and title legible on light images.
+                    LinearGradient(
+                        stops: [
+                            .init(color: .black.opacity(scheme == .dark ? 0.45 : 0.26), location: 0),
+                            .init(color: .black.opacity(0.08), location: 0.35),
+                            .init(color: .clear, location: 0.55),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    // A soft shade behind the hero's own title.
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0.42),
+                            .init(color: .black.opacity(scheme == .dark ? 0.42 : 0.3), location: 0.72),
+                            .init(color: .black.opacity(0.1), location: 0.9),
+                            .init(color: .clear, location: 1),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
+                // The image dissolves into the page below instead of ending
+                // on a hard edge.
+                .mask(FeaturedHero.fadeMask)
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(byline)
@@ -179,6 +185,22 @@ struct FeaturedHero: View {
         .contextMenu { menu() }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("本周精选，\(item.title)")
+    }
+}
+
+extension FeaturedHero {
+    /// Opaque at the top, fading to nothing at the bottom edge.
+    static var fadeMask: LinearGradient {
+        LinearGradient(
+            stops: [
+                .init(color: .black, location: 0),
+                .init(color: .black, location: 0.8),
+                .init(color: .black.opacity(0.6), location: 0.9),
+                .init(color: .clear, location: 1),
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
     }
 }
 

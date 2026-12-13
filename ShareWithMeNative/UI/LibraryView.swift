@@ -11,6 +11,8 @@ struct LibraryView: View {
     @State private var actionsItem: LinkItem?
     @State private var editingItem: LinkItem?
     @State private var detailItem: OpenDetailRequest?
+    /// Pairs each card with the page it zooms into.
+    @Namespace private var zoomSpace
     #if DEBUG
     /// The launch hook opens a card once per process, not on every reappear.
     nonisolated(unsafe) private static var debugOpenedOnLaunch = false
@@ -42,16 +44,7 @@ struct LibraryView: View {
     private let cardSpace = "library-cards"
 
     private func open(_ item: LinkItem, from rect: CGRect?, radius: CGFloat = 16) {
-        let request = OpenDetailRequest(item: item, origin: rect, originRadius: radius)
-        guard rect != nil else {
-            detailItem = request
-            return
-        }
-        // The page grows out of the card itself; skip the cover's own
-        // slide-up so only one entrance plays.
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) { detailItem = request }
+        detailItem = OpenDetailRequest(item: item, origin: rect, originRadius: radius)
     }
 
     var body: some View {
@@ -71,13 +64,22 @@ struct LibraryView: View {
                     // The hero starts at the very top of the page, under the
                     // status bar and the title; its content is laid out
                     // beneath the pinned title rather than overlapping it.
-                    FeaturedHero(
-                        item: featured,
-                        cover: coverURL(featured),
-                        onOpen: { rect in open(featured, from: rect, radius: 0) },
-                        menu: { AnyView(itemMenu(featured)) },
-                        topInset: 168
-                    )
+                    // A stretchy header: whatever gap is left above it (the
+                    // status bar, or a pull-to-refresh) is filled by the
+                    // image itself, so it always reaches the top of the screen.
+                    GeometryReader { geo in
+                        let lift = max(geo.frame(in: .global).minY, 0)
+                        FeaturedHero(
+                            item: featured,
+                            cover: coverURL(featured),
+                            onOpen: { rect in open(featured, from: rect, radius: 0) },
+                            menu: { AnyView(itemMenu(featured)) },
+                            topInset: 168
+                        )
+                        .matchedTransitionSource(id: featured.id, in: zoomSpace)
+                        .frame(width: geo.size.width, height: geo.size.height + lift)
+                        .offset(y: -lift)
+                    }
                     .frame(height: 620)
                     .padding(.top, -152)
                     .zIndex(-1)
@@ -106,6 +108,9 @@ struct LibraryView: View {
                                 onOpen: { rect in open(item, from: rect) },
                                 onLongPress: { actionsItem = item }
                             )
+                            .matchedTransitionSource(id: item.id, in: zoomSpace) { source in
+                                source.clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            }
                         }
                     )
                     .padding(.horizontal, 16)
@@ -123,7 +128,13 @@ struct LibraryView: View {
         .sheet(isPresented: $filterSheet) { LibraryFilterSheet() }
         .sheet(item: $actionsItem) { item in ItemActionsSheet(item: item, edit: { editingItem = item }) }
         .sheet(item: $editingItem) { item in EditItemSheet(item: item) }
-        .cardDetailCover($detailItem)
+        // Xiaohongshu-style: the tapped card itself zooms into the page;
+        // dragging the page down or swiping from the edge shrinks it back
+        // into the same card, following the finger.
+        .fullScreenCover(item: $detailItem) { request in
+            DetailSheet(item: request.item, nativeZoom: true)
+                .navigationTransition(.zoom(sourceID: request.item.id, in: zoomSpace))
+        }
         // Debug-only hook so the card transition can be exercised from the
         // command line: `-openDetailOnLaunch 1` opens the first card after load.
         .task {
@@ -131,16 +142,33 @@ struct LibraryView: View {
             guard UserDefaults.standard.bool(forKey: "openDetailOnLaunch"), detailItem == nil,
                   !Self.debugOpenedOnLaunch else { return }
             Self.debugOpenedOnLaunch = true
+            // `-layerSpeed 0.2` slows every Core Animation in the window,
+            // system transitions included, so they can be sampled frame by frame.
+            let speed = UserDefaults.standard.double(forKey: "layerSpeed")
+            if speed > 0 {
+                for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+                    for window in scene.windows { window.layer.speed = Float(speed) }
+                }
+            }
             // Wait for the library to load instead of a fixed delay.
             for _ in 0..<100 where featured == nil && gridItems.isEmpty {
                 try? await Task.sleep(for: .milliseconds(200))
             }
             try? await Task.sleep(for: .milliseconds(800))
             print("openDetailOnLaunch: opening at", Date().timeIntervalSince1970)
-            let target = featured ?? gridItems.first
+            // `-openDetailGrid 1` opens the first waterfall card instead of the hero.
+            let target = UserDefaults.standard.bool(forKey: "openDetailGrid")
+                ? (gridItems.first ?? featured) : (featured ?? gridItems.first)
             if let target {
                 let radius: CGFloat = target.id == featured?.id ? 0 : 16
                 open(target, from: CGRect(x: 16, y: 380, width: UIScreen.main.bounds.width - 32, height: 240), radius: radius)
+                // `-closeDetailAfter <seconds>` exercises the shrink-back path.
+                let after = UserDefaults.standard.double(forKey: "closeDetailAfter")
+                if after > 0 {
+                    try? await Task.sleep(for: .seconds(after))
+                    print("closeDetailAfter: closing at", Date().timeIntervalSince1970)
+                    detailItem = nil
+                }
             }
             #endif
         }

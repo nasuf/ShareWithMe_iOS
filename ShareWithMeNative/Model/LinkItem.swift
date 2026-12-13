@@ -123,14 +123,39 @@ struct CollectionStats: Hashable, Sendable, Decodable {
     var diskUsage: DiskUsage?
 }
 
+/// The backend labels buckets as `{"label": …, "count": …}`; older builds
+/// used `name` / `platform`. Accept all of them so one renamed field never
+/// drops the whole stats payload.
 struct CategoryCount: Hashable, Sendable, Decodable {
     var name: String
     var count: Int
+
+    init(name: String, count: Int) {
+        self.name = name
+        self.count = count
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyCodingKey.self)
+        name = c.lenientString(AnyCodingKey("label")) ?? c.lenientString(AnyCodingKey("name")) ?? ""
+        count = c.lenientInt(AnyCodingKey("count")) ?? 0
+    }
 }
 
 struct PlatformCount: Hashable, Sendable, Decodable {
     var platform: String
     var count: Int
+
+    init(platform: String, count: Int) {
+        self.platform = platform
+        self.count = count
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyCodingKey.self)
+        platform = c.lenientString(AnyCodingKey("label")) ?? c.lenientString(AnyCodingKey("platform")) ?? ""
+        count = c.lenientInt(AnyCodingKey("count")) ?? 0
+    }
 }
 
 struct CollectionDigest: Hashable, Sendable, Decodable {

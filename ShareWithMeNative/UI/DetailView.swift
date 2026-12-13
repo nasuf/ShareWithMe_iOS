@@ -27,6 +27,9 @@ struct DetailSheet: View {
     /// Live pull distance, owned by the presenter so the page can be mapped
     /// back onto its card. Nil when opened without a card.
     var pull: Binding<CGFloat>? = nil
+    /// Presented with the system zoom transition, which owns the
+    /// interactive dismissal; the custom pull-down stays off then.
+    var nativeZoom = false
     @State private var menuOpen = false
     @State private var editing = false
     @State private var confirmDelete = false
@@ -62,15 +65,19 @@ struct DetailSheet: View {
 
     var body: some View {
         let tokens = AppTokens(brightness: scheme)
-        GeometryReader { proxy in
+        // The outer reader keeps the real safe area; the inner one spans the
+        // whole screen so the cover runs under the status bar and nothing
+        // clips it at the safe-area edge.
+        GeometryReader { outer in
+            let insets = outer.safeAreaInsets
+            GeometryReader { proxy in
             ZStack(alignment: .top) {
                 // The cover stays put while the sheet scrolls over it and
                 // settles back into focus when the sheet is pulled away.
                 // The cover sits behind the sheet and softens as the sheet is
                 // scrolled up over it, the way iOS's own cards do.
                 CoverImage(urlString: cover)
-                    .frame(width: proxy.size.width, height: 460)
-                    .ignoresSafeArea(edges: .top)
+                    .frame(width: proxy.size.width, height: 460 + insets.top)
                     .blur(radius: 22 * scrollProgress)
                     .scaleEffect(1 + 0.06 * scrollProgress)
                     .overlay {
@@ -83,7 +90,7 @@ struct DetailSheet: View {
 
                 ScrollView {
                     VStack(spacing: 0) {
-                        Color.clear.frame(height: 300)
+                        Color.clear.frame(height: 300 + insets.top)
                         sheetContent(tokens: tokens)
                             .padding(.horizontal, 26)
                             .padding(.top, 10)
@@ -112,12 +119,12 @@ struct DetailSheet: View {
 
                 topBar(tokens: tokens)
                     .padding(.horizontal, 16)
-                    .padding(.top, 4)
+                    .padding(.top, insets.top + 4)
 
                 VStack {
                     Spacer()
                     actionBar(tokens: tokens)
-                        .padding(.bottom, 14)
+                        .padding(.bottom, insets.bottom + 14)
                 }
             }
             // With a card origin the presenter maps the page onto its card
@@ -126,6 +133,8 @@ struct DetailSheet: View {
             .scaleEffect(origin == nil ? 1 - 0.12 * pullProgress : 1, anchor: .top)
             .offset(y: origin == nil && pullValue > 0 ? pullValue * 0.4 : 0)
             .clipShape(RoundedRectangle(cornerRadius: origin == nil ? 30 * pullProgress : 0, style: .continuous))
+            }
+            .ignoresSafeArea()
         }
         .simultaneousGesture(
             DragGesture(minimumDistance: 12)
@@ -135,8 +144,10 @@ struct DetailSheet: View {
                     guard dx < 40 else { return }
                     if dy > 0 && scrollProgress <= 0.01 {
                         pulling = true
-                        setPull(min(dy, DetailSheet.pullDistance))
-                    } else if !pulling {
+                        // From a card the page follows the finger further and
+                        // shrinks toward it; alone it stops at pullDistance.
+                        setPull(min(dy, origin == nil ? DetailSheet.pullDistance : 420))
+                    } else if !pulling, pullValue != 0 {
                         setPull(0)
                     }
                 }
@@ -144,7 +155,8 @@ struct DetailSheet: View {
                     guard pulling else { return }
                     pulling = false
                     let fast = value.predictedEndTranslation.height > 240
-                    if pullProgress >= Self.pullToClose || (fast && pullValue > 60) {
+                    let closeAt = origin == nil ? DetailSheet.pullDistance * Self.pullToClose : 110
+                    if pullValue >= closeAt || (fast && pullValue > 60) {
                         if onClose != nil {
                             // The presenter runs the shrink-back animation.
                             close()
@@ -155,7 +167,8 @@ struct DetailSheet: View {
                     } else {
                         setPull(0, animated: true)
                     }
-                }
+                },
+            including: nativeZoom ? .subviews : .all
         )
         .task { await model.loadFull(item.id) }
         .onChange(of: live.contentText) { _, _ in

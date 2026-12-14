@@ -151,6 +151,9 @@ struct PlatformTextCover: View {
     let platform: String
     /// How far down the faint platform symbol sits.
     var markOffset: CGFloat = 0
+    /// Where the symbol sits on the library's top item and on its page, so
+    /// it stays put as one grows into the other.
+    static let heroMarkOffset: CGFloat = 150
 
     var body: some View {
         let style = PlatformStyle.style(for: platform)

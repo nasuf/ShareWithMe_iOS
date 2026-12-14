@@ -30,11 +30,17 @@ struct DetailSheet: View {
     /// Presented with the system zoom transition, which owns the
     /// interactive dismissal; the custom pull-down stays off then.
     var nativeZoom = false
+    /// Set while the page grows out of the library's top item, from 0 (the
+    /// size of the top item, whose frame is `origin`) to 1 (at rest). The
+    /// cover stretches from the top item's image, the sheet rises out of its
+    /// bottom edge, and the buttons come in last.
+    var reveal: CGFloat? = nil
     @State private var menuOpen = false
     @State private var editing = false
     @State private var confirmDelete = false
     @State private var archiveOpen = false
     @State private var scrollProgress: CGFloat = 0
+    @State private var scrollOffset: CGFloat = 0
     // Downward drag while the sheet is already at its top: the page lifts
     // away from the finger, shrinks into a card, and dismissal begins when
     // the pull passes the half-way mark.
@@ -70,6 +76,20 @@ struct DetailSheet: View {
         // clips it at the safe-area edge.
         GeometryReader { outer in
             let insets = outer.safeAreaInsets
+            let restCover = 460 + insets.top
+            let restSheet = 300 + insets.top
+            let p = reveal ?? 1
+            let from = origin ?? CGRect(x: 0, y: 0, width: 0, height: restCover)
+            // The cover starts as the top item's image, same place and size.
+            let coverTop = reveal == nil ? 0 : from.minY * (1 - p)
+            let coverHeight = reveal == nil ? restCover : from.height + (restCover - from.height) * p
+            // Same image underneath, so only the top item's text fades away.
+            let surface = reveal == nil ? 1 : min(max(p / 0.3, 0), 1)
+            let chrome = reveal == nil ? 1 : min(max((p - 0.3) / 0.45, 0), 1)
+            // The sheet rises from just below the top item's bottom edge, from
+            // wherever it is scrolled to.
+            let sheetTop = restSheet - scrollOffset
+            let sheetDrop = reveal == nil ? 0 : (1 - p) * max(from.maxY + 4 - sheetTop, 0)
             GeometryReader { proxy in
             ZStack(alignment: .top) {
                 // The cover stays put while the sheet scrolls over it and
@@ -78,12 +98,12 @@ struct DetailSheet: View {
                 // scrolled up over it, the way iOS's own cards do.
                 Group {
                     if cover.isEmpty {
-                        PlatformTextCover(platform: live.platform, markOffset: insets.top + 40)
+                        PlatformTextCover(platform: live.platform, markOffset: PlatformTextCover.heroMarkOffset)
                     } else {
                         CoverImage(urlString: cover)
                     }
                 }
-                    .frame(width: proxy.size.width, height: 460 + insets.top)
+                    .frame(width: proxy.size.width, height: coverHeight)
                     .blur(radius: 22 * scrollProgress)
                     .scaleEffect(1 + 0.06 * scrollProgress)
                     .overlay {
@@ -93,10 +113,26 @@ struct DetailSheet: View {
                         Color.black.opacity(0.12 * scrollProgress)
                     }
                     .animation(.easeOut(duration: 0.18), value: scrollProgress)
+                    // While growing out of the top item, the cover's lower
+                    // edge dissolves the way the top item's does, then firms up.
+                    .mask {
+                        LinearGradient(
+                            stops: [
+                                .init(color: .black, location: 0),
+                                .init(color: .black, location: 0.8),
+                                .init(color: .black.opacity(0.6 + 0.4 * p), location: 0.9),
+                                .init(color: .black.opacity(p), location: 1),
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    }
+                    .opacity(surface)
+                    .offset(y: coverTop)
 
                 ScrollView {
                     VStack(spacing: 0) {
-                        Color.clear.frame(height: 300 + insets.top)
+                        Color.clear.frame(height: restSheet)
                         sheetContent(tokens: tokens)
                             .padding(.horizontal, 26)
                             .padding(.top, 10)
@@ -112,12 +148,14 @@ struct DetailSheet: View {
                     }
                 }
                 .scrollIndicators(.hidden)
+                .offset(y: sheetDrop)
                 .onScrollGeometryChange(for: CGFloat.self) { geometry in
                     geometry.contentOffset.y + geometry.contentInsets.top
                 } action: { _, offset in
                     // 0 while the cover is in view; 1 once the sheet has
                     // scrolled under the top bar.
                     scrollProgress = min(max(offset / 240, 0), 1)
+                    scrollOffset = max(offset, 0)
                     // Scrolling the content cancels a pull in progress; it must
                     // not touch the presenter's transition otherwise.
                     if offset > 0, pulling { setPull(0) }
@@ -126,11 +164,14 @@ struct DetailSheet: View {
                 topBar(tokens: tokens)
                     .padding(.horizontal, 16)
                     .padding(.top, insets.top + 4)
+                    .opacity(chrome)
 
                 VStack {
                     Spacer()
                     actionBar(tokens: tokens)
                         .padding(.bottom, insets.bottom + 14)
+                        .opacity(chrome)
+                        .offset(y: 24 * (1 - chrome))
                 }
             }
             // With a card origin the presenter maps the page onto its card

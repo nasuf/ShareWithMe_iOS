@@ -131,7 +131,7 @@ struct FeaturedHero: View {
             ZStack(alignment: .bottomLeading) {
                 ZStack {
                     if cover.isEmpty {
-                        PlatformTextCover(platform: item.platform, markOffset: topInset - 20)
+                        PlatformTextCover(platform: item.platform, markOffset: PlatformTextCover.heroMarkOffset)
                     } else {
                         CoverImage(urlString: cover)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)

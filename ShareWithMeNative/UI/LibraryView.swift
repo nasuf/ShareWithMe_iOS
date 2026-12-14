@@ -99,15 +99,17 @@ struct LibraryView: View {
                             cover: coverURL(featured),
                             badge: hero.label,
                             badgeSymbol: hero.symbol,
-                            onOpen: { rect in openHero(featured, from: rect) },
+                            onOpen: { _ in openHero(featured, from: heroFrame) },
                             menu: { AnyView(itemMenu(featured)) },
                             topInset: 168
                         )
-                        .frame(width: geo.size.width, height: geo.size.height + lift)
-                        .offset(y: -lift)
+                        // Measured inside the offset, so this is where the
+                        // image is actually drawn on screen.
                         .onGeometryChange(for: CGRect.self) { proxy in
                             proxy.frame(in: .global)
                         } action: { new in heroFrame = new }
+                        .frame(width: geo.size.width, height: geo.size.height + lift)
+                        .offset(y: -lift)
                     }
                     .frame(height: 480)
                     .padding(.top, -152)

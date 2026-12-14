@@ -152,9 +152,14 @@ struct DetailSheet: View {
                                     .ignoresSafeArea(edges: .bottom)
                             }
                     }
+                    // Moved inside the scroll view rather than moving the
+                    // scroll view itself: the scroll view is a UIKit view,
+                    // and moving it lands a frame out of step with the cover
+                    // and the mask, which SwiftUI draws, so the sheet's top
+                    // edge stutters against them.
+                    .offset(y: sheetDrop)
                 }
                 .scrollIndicators(.hidden)
-                .offset(y: sheetDrop)
                 .onScrollGeometryChange(for: CGFloat.self) { geometry in
                     geometry.contentOffset.y + geometry.contentInsets.top
                 } action: { _, offset in
@@ -757,3 +762,4 @@ struct ScrollTopBounceLock: UIViewRepresentable {
         }
     }
 }
+

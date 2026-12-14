@@ -19,6 +19,7 @@ struct HeroDetailReveal: View {
     /// Live pull-down distance from the page.
     @State private var pull: CGFloat = 0
     @State private var closing = false
+    @State private var clock = RevealClock()
 
     /// How far a pull-down folds the page back toward the top item.
     private static let pullRange: CGFloat = 520
@@ -60,7 +61,10 @@ struct HeroDetailReveal: View {
                 .ignoresSafeArea()
             }
             .presentationBackground(.clear)
-            .onAppear { withAnimation(.spring(duration: 0.5, bounce: 0.08)) { progress = 1 } }
+            .onAppear {
+                clock.run(from: 0, to: 1, spring: Spring(duration: 0.5, bounce: 0.08)) { progress = $0 }
+            }
+            .onDisappear { clock.stop() }
             .onChange(of: closeSignal) { close() }
     }
 
@@ -70,18 +74,75 @@ struct HeroDetailReveal: View {
         // Fold the pull into the transition without moving anything, so the
         // close carries on from exactly where the finger left the page.
         let current = shown
-        var still = Transaction()
-        still.disablesAnimations = true
-        withTransaction(still) {
-            progress = current
-            pull = 0
-        }
-        withAnimation(.spring(duration: 0.42, bounce: 0)) {
-            progress = 0
-        } completion: {
+        progress = current
+        pull = 0
+        clock.run(from: current, to: 0, spring: Spring(duration: 0.42, bounce: 0)) { progress = $0 } completion: {
             var transaction = Transaction()
             transaction.disablesAnimations = true
             withTransaction(transaction) { onDismissed() }
+        }
+    }
+}
+
+/// Runs a spring frame by frame and hands each value over unanimated.
+///
+/// With an implicit animation, SwiftUI interpolates the cover and the mask
+/// itself on every frame, while the page's scroll view (a UIKit view) is
+/// laid out on its own schedule and lags a frame or two behind, so the
+/// sheet's top edge stutters against the image. Setting the progress anew
+/// on every frame lays out the whole page from the same value each time,
+/// the way a pull under the finger already does.
+@MainActor
+final class RevealClock: NSObject {
+    private var link: CADisplayLink?
+    private var start: CFTimeInterval?
+    private var from: CGFloat = 0
+    private var to: CGFloat = 0
+    private var spring = Spring()
+    private var onFrame: ((CGFloat) -> Void)?
+    private var completion: (() -> Void)?
+
+    func run(
+        from: CGFloat,
+        to: CGFloat,
+        spring: Spring,
+        onFrame: @escaping (CGFloat) -> Void,
+        completion: (() -> Void)? = nil
+    ) {
+        stop()
+        self.from = from
+        self.to = to
+        self.spring = spring
+        self.onFrame = onFrame
+        self.completion = completion
+        start = nil
+        let link = CADisplayLink(target: self, selector: #selector(step(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    func stop() {
+        link?.invalidate()
+        link = nil
+        onFrame = nil
+        completion = nil
+    }
+
+    @objc private func step(_ link: CADisplayLink) {
+        let start = start ?? link.timestamp
+        self.start = start
+        // Where the spring will be when this frame reaches the screen.
+        let time = link.targetTimestamp - start
+        var value = spring.value(fromValue: from, toValue: to, initialVelocity: 0, time: time)
+        let settled = time >= spring.settlingDuration
+            || (time >= spring.duration && abs(value - to) < 0.001)
+        if settled { value = to }
+        onFrame?(value)
+        if settled {
+            let completion = completion
+            stop()
+            completion?()
         }
     }
 }

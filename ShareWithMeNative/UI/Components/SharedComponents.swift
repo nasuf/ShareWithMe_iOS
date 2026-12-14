@@ -108,6 +108,11 @@ final class CoverCache: @unchecked Sendable {
     static let shared = CoverCache()
     private let images = NSCache<NSString, UIImage>()
     private var inFlight: [String: Task<UIImage?, Never>] = [:]
+    /// Covers on screen right now, held regardless of the cache: the system
+    /// empties an NSCache under memory pressure or in the background, and a
+    /// card would then still show its image while the page it opens into
+    /// found nothing and downloaded it again.
+    private var pinned: [String: (image: UIImage, count: Int)] = [:]
     private let lock = NSLock()
 
     init() {
@@ -115,7 +120,18 @@ final class CoverCache: @unchecked Sendable {
     }
 
     func cached(_ key: String) -> UIImage? {
-        images.object(forKey: key as NSString)
+        lock.withLock { pinned[key]?.image } ?? images.object(forKey: key as NSString)
+    }
+
+    func pin(_ key: String, _ image: UIImage) {
+        lock.withLock { pinned[key] = (image, (pinned[key]?.count ?? 0) + 1) }
+    }
+
+    func unpin(_ key: String) {
+        lock.withLock {
+            guard let entry = pinned[key] else { return }
+            pinned[key] = entry.count > 1 ? (entry.image, entry.count - 1) : nil
+        }
     }
 
     func load(_ key: String) async -> UIImage? {
@@ -180,11 +196,26 @@ struct CoverImage: View {
     @State private var loaded: UIImage?
     @State private var loadedKey: String?
     @State private var failed = false
+    @State private var pinnedKey: String?
+
+    /// Read from the cache synchronously: a cover already shown elsewhere is
+    /// drawn on the first frame, with no placeholder in between.
+    private var image: UIImage? {
+        (loadedKey == urlString ? loaded : nil) ?? urlString.flatMap { CoverCache.shared.cached($0) }
+    }
+
+    /// Holds the drawn cover in the cache while this view is on screen, so
+    /// a page opening from it draws the very same image.
+    private func pin(_ image: UIImage?) {
+        let key = image == nil ? nil : urlString
+        guard key != pinnedKey else { return }
+        if let pinnedKey { CoverCache.shared.unpin(pinnedKey) }
+        if let key, let image { CoverCache.shared.pin(key, image) }
+        pinnedKey = key
+    }
 
     var body: some View {
-        // Read the cache synchronously: a cover already shown elsewhere is
-        // drawn on the first frame, with no placeholder in between.
-        let image = (loadedKey == urlString ? loaded : nil) ?? urlString.flatMap { CoverCache.shared.cached($0) }
+        let image = image
         let valid = urlString.flatMap { URL(string: $0) } != nil
         Color.clear
             .overlay {
@@ -197,9 +228,19 @@ struct CoverImage: View {
                 }
             }
             .clipped()
+            .onAppear { pin(image) }
+            .onChange(of: loadedKey) { pin(self.image) }
+            .onChange(of: urlString) { pin(self.image) }
+            .onDisappear { pin(nil) }
             .task(id: urlString) {
                 failed = false
-                guard let key = urlString, !key.isEmpty, CoverCache.shared.cached(key) == nil else { return }
+                guard let key = urlString, !key.isEmpty else { return }
+                if let hit = CoverCache.shared.cached(key) {
+                    // Keep it here too, so a later eviction can't blank it.
+                    loaded = hit
+                    loadedKey = key
+                    return
+                }
                 let result = await CoverCache.shared.load(key)
                 guard !Task.isCancelled else { return }
                 withAnimation(.easeOut(duration: 0.25)) {

@@ -23,9 +23,12 @@ struct HeroDetailReveal: View {
     /// How far a pull-down folds the page back toward the top item.
     private static let pullRange: CGFloat = 520
 
+    /// How far the page is shown: the transition, less the live pull, which
+    /// follows the finger part of the way back toward the top item.
+    private var shown: CGFloat { progress * (1 - min(pull / Self.pullRange, 1) * 0.6) }
+
     var body: some View {
-        // A pull follows the finger part of the way back toward the top item.
-        let shown = progress * (1 - min(pull / Self.pullRange, 1) * 0.6)
+        let shown = shown
         DetailSheet(item: item, origin: origin, originRadius: 0, onClose: close, pull: $pull, reveal: shown)
             .background {
                 // The page's own ground. Over the top item it comes in with
@@ -64,9 +67,17 @@ struct HeroDetailReveal: View {
     private func close() {
         guard !closing else { return }
         closing = true
+        // Fold the pull into the transition without moving anything, so the
+        // close carries on from exactly where the finger left the page.
+        let current = shown
+        var still = Transaction()
+        still.disablesAnimations = true
+        withTransaction(still) {
+            progress = current
+            pull = 0
+        }
         withAnimation(.spring(duration: 0.42, bounce: 0)) {
             progress = 0
-            pull = 0
         } completion: {
             var transaction = Transaction()
             transaction.disablesAnimations = true

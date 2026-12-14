@@ -294,11 +294,17 @@ final class AppModel {
         }
     }
 
-    func loadFull(_ id: String) async {
+    /// Fetches the full item. With `settleAfter`, the result is held until
+    /// that long after the call, so a page that is still opening is not
+    /// re-laid out mid-transition.
+    func loadFull(_ id: String, settleAfter delay: Duration = .zero) async {
         if let current = fullItems[id], !current.contentText.isEmpty { return }
         guard fullLoads.insert(id).inserted else { return }
         defer { fullLoads.remove(id) }
+        let start = ContinuousClock.now
         if let full = try? await api.item(id: id) {
+            let wait = delay - start.duration(to: .now)
+            if wait > .zero { try? await Task.sleep(for: wait) }
             fullItems[id] = full
             replace(full)
         }
@@ -419,7 +425,8 @@ final class AppModel {
 
     /// Marks the item read right away (the home page re-picks its lead),
     /// then tells the backend. A failed call is retried on the next open.
-    func markOpened(_ item: LinkItem) async {
+    func markOpened(_ item: LinkItem, settleAfter delay: Duration = .zero) async {
+        if delay > .zero { try? await Task.sleep(for: delay) }
         let now = Date()
         if let index = items.firstIndex(where: { $0.id == item.id }) { items[index].openedAt = now }
         fullItems[item.id]?.openedAt = now

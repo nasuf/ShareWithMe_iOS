@@ -54,6 +54,8 @@ struct DetailSheet: View {
     }
     @State private var pulling = false
     static let pullDistance: CGFloat = 170
+    /// How long the opening transition runs before the page's data may change.
+    static let openSettle: Duration = .milliseconds(650)
     private static let pullToClose: CGFloat = 0.45
 
     private var live: LinkItem {
@@ -133,6 +135,10 @@ struct DetailSheet: View {
                 ScrollView {
                     VStack(spacing: 0) {
                         Color.clear.frame(height: restSheet)
+                            // The pull-down moves the sheet itself; the scroll
+                            // view's own rubber band past the top would move it
+                            // too, a frame out of step, and the two shake.
+                            .background(ScrollTopBounceLock(enabled: !nativeZoom, frozen: pulling))
                         sheetContent(tokens: tokens)
                             .padding(.horizontal, 26)
                             .padding(.top, 10)
@@ -156,9 +162,6 @@ struct DetailSheet: View {
                     // scrolled under the top bar.
                     scrollProgress = min(max(offset / 240, 0), 1)
                     scrollOffset = max(offset, 0)
-                    // Scrolling the content cancels a pull in progress; it must
-                    // not touch the presenter's transition otherwise.
-                    if offset > 0, pulling { setPull(0) }
                 }
 
                 topBar(tokens: tokens)
@@ -184,16 +187,20 @@ struct DetailSheet: View {
             .ignoresSafeArea()
         }
         .simultaneousGesture(
-            DragGesture(minimumDistance: 12)
+            // Measured on screen, so the page moving under the finger does
+            // not feed back into the translation.
+            DragGesture(minimumDistance: 12, coordinateSpace: .global)
                 .onChanged { value in
                     let dy = value.translation.height
                     let dx = abs(value.translation.width)
                     guard dx < 40 else { return }
-                    if dy > 0 && scrollProgress <= 0.01 {
+                    // Once a pull has begun it follows the finger both ways;
+                    // the content does not scroll until the finger lifts.
+                    if pulling || (dy > 0 && scrollProgress <= 0.01) {
                         pulling = true
                         // From a card the page follows the finger further and
                         // shrinks toward it; alone it stops at pullDistance.
-                        setPull(min(dy, origin == nil ? DetailSheet.pullDistance : 420))
+                        setPull(min(max(dy, 0), origin == nil ? DetailSheet.pullDistance : 420))
                     } else if !pulling, pullValue != 0 {
                         setPull(0)
                     }
@@ -217,8 +224,11 @@ struct DetailSheet: View {
                 },
             including: nativeZoom ? .subviews : .all
         )
-        .task { await model.loadFull(item.id) }
-        .task { await model.markOpened(item) }
+        // Fetched right away, but applied only once the opening transition
+        // has settled: new text or a new open time mid-transition re-lays out
+        // the page (and the library under it) and stalls the animation.
+        .task { await model.loadFull(item.id, settleAfter: Self.openSettle) }
+        .task { await model.markOpened(item, settleAfter: Self.openSettle) }
         .onChange(of: live.contentText) { _, _ in
             // Full text arrived; the sheet re-renders from `live`.
         }
@@ -691,6 +701,58 @@ struct SourceFacts: View {
                     .padding(.vertical, 6)
                     .background(tokens.ink.opacity(0.05), in: Capsule())
                 }
+            }
+        }
+    }
+}
+
+/// Keeps the enclosing scroll view from rubber-banding past its top, while
+/// leaving the bounce at the bottom alone, and holds it still while `frozen`.
+/// The detail page's pull-down moves the page itself; with the scroll view
+/// also following the finger (which, as the page moves down under it, reads
+/// as an upward scroll), the two fight and the content shakes.
+struct ScrollTopBounceLock: UIViewRepresentable {
+    var enabled: Bool
+    var frozen = false
+
+    func makeUIView(context: Context) -> LockView { LockView() }
+
+    func updateUIView(_ view: LockView, context: Context) {
+        view.enabled = enabled
+        view.frozen = enabled && frozen
+    }
+
+    final class LockView: UIView {
+        var enabled = true
+        var frozen = false {
+            didSet {
+                guard frozen != oldValue, let scrollView else { return }
+                // Disabling the pan ends the scroll view's part of the drag;
+                // the pull's own gesture carries on.
+                scrollView.panGestureRecognizer.isEnabled = !frozen
+                if frozen {
+                    scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: -scrollView.adjustedContentInset.top), animated: false)
+                }
+            }
+        }
+        private weak var scrollView: UIScrollView?
+        private var observation: NSKeyValueObservation?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            observation = nil
+            guard window != nil else { return }
+            var ancestor = superview
+            while let view = ancestor, !(view is UIScrollView) { ancestor = view.superview }
+            guard let scrollView = ancestor as? UIScrollView else { return }
+            self.scrollView = scrollView
+            // Bouncing is switched off while the page rests at its top, and
+            // back on once it scrolls, so the bottom still bounces. Writing the
+            // offset back instead would re-enter this observer.
+            observation = scrollView.observe(\.contentOffset, options: [.initial, .new]) { [weak self] scrollView, _ in
+                guard let self, self.enabled else { return }
+                let atTop = scrollView.contentOffset.y <= -scrollView.adjustedContentInset.top + 0.5
+                if scrollView.bounces == atTop { scrollView.bounces = !atTop }
             }
         }
     }

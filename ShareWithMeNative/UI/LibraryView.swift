@@ -10,6 +10,10 @@ struct LibraryView: View {
     @State private var actionsItem: LinkItem?
     @State private var editingItem: LinkItem?
     @State private var detailItem: OpenDetailRequest?
+    /// The detail page opened from the top item, which grows down out of it.
+    @State private var heroDetail: OpenDetailRequest?
+    @State private var heroCloseSignal = 0
+    @State private var heroFrame: CGRect = .zero
     /// Pairs each card with the page it zooms into.
     @Namespace private var zoomSpace
     #if DEBUG
@@ -24,19 +28,22 @@ struct LibraryView: View {
         return BackendURL.resolveMedia(model.api.baseURL, raw)
     }
 
-    /// While a detail page is up (and until it has shrunk back), the top of
-    /// the library keeps the item it showed when the page opened, so marking
-    /// the page as opened does not swap the hero out from under the transition.
+    /// The top item stays put until the next pull-to-refresh: opening it
+    /// changes its open time, and re-picking right away would swap it out
+    /// while its page is shrinking back into it.
     @State private var heroHold: String?
 
     private var hero: HeroPick? {
         let filtered = !model.query.isEmpty || !model.category.isEmpty || !model.platform.isEmpty
         guard !filtered else { return nil }
         let now = Date()
-        if let heroHold, let held = model.items.first(where: { $0.id == heroHold }) {
-            return HeroPick.describe(held, now: now)
+        let candidates = model.items.filter { !model.heroHidden.contains($0.id) }
+        if let heroHold, let held = candidates.first(where: { $0.id == heroHold }) {
+            // Something saved since still takes the top.
+            let newer = candidates.filter { now.timeIntervalSince($0.createdAt) < 86_400 && $0.createdAt > held.createdAt }
+            if newer.isEmpty { return HeroPick.describe(held, now: now) }
         }
-        return HeroPick.choose(from: model.items.filter { !model.heroHidden.contains($0.id) }, now: now)
+        return HeroPick.choose(from: candidates, now: now)
     }
 
     private var featured: LinkItem? { hero?.item }
@@ -50,8 +57,18 @@ struct LibraryView: View {
     private let cardSpace = "library-cards"
 
     private func open(_ item: LinkItem, from rect: CGRect?, radius: CGFloat = 16) {
-        heroHold = featured?.id
         detailItem = OpenDetailRequest(item: item, origin: rect, originRadius: radius)
+    }
+
+    /// The top item spans the screen, so its page is presented without the
+    /// cover's slide-up and grows out of it in place instead.
+    private func openHero(_ item: LinkItem, from rect: CGRect) {
+        heroHold = item.id
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            heroDetail = OpenDetailRequest(item: item, origin: rect, originRadius: 0)
+        }
     }
 
     var body: some View {
@@ -82,13 +99,15 @@ struct LibraryView: View {
                             cover: coverURL(featured),
                             badge: hero.label,
                             badgeSymbol: hero.symbol,
-                            onOpen: { rect in open(featured, from: rect, radius: 0) },
+                            onOpen: { rect in openHero(featured, from: rect) },
                             menu: { AnyView(itemMenu(featured)) },
                             topInset: 168
                         )
-                        .matchedTransitionSource(id: featured.id, in: zoomSpace)
                         .frame(width: geo.size.width, height: geo.size.height + lift)
                         .offset(y: -lift)
+                        .onGeometryChange(for: CGRect.self) { proxy in
+                            proxy.frame(in: .global)
+                        } action: { new in heroFrame = new }
                     }
                     .frame(height: 480)
                     .padding(.top, -152)
@@ -136,18 +155,27 @@ struct LibraryView: View {
         }
         .scrollIndicators(.hidden)
         .scrollContentBackground(.hidden)
-        .refreshable { await model.refresh() }
+        .refreshable {
+            heroHold = nil
+            await model.refresh()
+        }
+        .onChange(of: featured?.id, initial: true) { _, id in
+            if heroHold == nil { heroHold = id }
+        }
         .sheet(isPresented: Binding(get: { model.filterOpen }, set: { model.filterOpen = $0 })) { LibraryFilterSheet() }
         .sheet(item: $actionsItem) { item in ItemActionsSheet(item: item, edit: { editingItem = item }) }
         .sheet(item: $editingItem) { item in EditItemSheet(item: item) }
         // Xiaohongshu-style: the tapped card itself zooms into the page;
         // dragging the page down or swiping from the edge shrinks it back
         // into the same card, following the finger.
-        .fullScreenCover(item: $detailItem, onDismiss: {
-            withAnimation(.smooth) { heroHold = nil }
-        }) { request in
+        .fullScreenCover(item: $detailItem) { request in
             DetailSheet(item: request.item, nativeZoom: true)
                 .navigationTransition(.zoom(sourceID: request.item.id, in: zoomSpace))
+        }
+        .fullScreenCover(item: $heroDetail) { request in
+            HeroDetailReveal(item: request.item, origin: request.origin ?? heroFrame, closeSignal: heroCloseSignal) {
+                heroDetail = nil
+            }
         }
         // Debug-only hook so the card transition can be exercised from the
         // command line: `-openDetailOnLaunch 1` opens the first card after load.
@@ -174,14 +202,18 @@ struct LibraryView: View {
             let target = UserDefaults.standard.bool(forKey: "openDetailGrid")
                 ? (gridItems.first ?? featured) : (featured ?? gridItems.first)
             if let target {
-                let radius: CGFloat = target.id == featured?.id ? 0 : 16
-                open(target, from: CGRect(x: 16, y: 380, width: UIScreen.main.bounds.width - 32, height: 240), radius: radius)
+                if target.id == featured?.id {
+                    openHero(target, from: heroFrame)
+                } else {
+                    open(target, from: nil)
+                }
                 // `-closeDetailAfter <seconds>` exercises the shrink-back path.
                 let after = UserDefaults.standard.double(forKey: "closeDetailAfter")
                 if after > 0 {
                     try? await Task.sleep(for: .seconds(after))
                     print("closeDetailAfter: closing at", Date().timeIntervalSince1970)
                     detailItem = nil
+                    heroCloseSignal += 1
                 }
             }
             #endif

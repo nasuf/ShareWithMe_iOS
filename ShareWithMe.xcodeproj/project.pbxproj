@@ -12,6 +12,7 @@
 		13FA893DED12D8DF5EE9986A /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC7C56F821426845F9784D06 /* AppModel.swift */; };
 		17146CFCA2BBEB2D5BEA0152 /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 271B3C16E6101E703A2FA2CC /* LibraryView.swift */; };
 		1BCE714A3DD6D681A10AD791 /* EditItemSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADBB19652C1DB42FB2BCCC55 /* EditItemSheet.swift */; };
+		2CD12E09AEFFDA2DE5BDA4CA /* HeroDetailReveal.swift in Sources */ = {isa = PBXBuildFile; fileRef = 837539EACD4B4BD103E96888 /* HeroDetailReveal.swift */; };
 		2F7BCEFC770876435944C4A6 /* ShareWithMeApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4785D3E8D4D19C8630F8D758 /* ShareWithMeApp.swift */; };
 		3B6B0E526D66FB8CAE32FC53 /* AnalysisTasksView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60B1C2A23C6F7360447B39F4 /* AnalysisTasksView.swift */; };
 		591346D7CEF20F03CE6AEEEE /* InsightsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91D6857B39F0B287C9F935B7 /* InsightsView.swift */; };
@@ -49,6 +50,7 @@
 		4B6627D163B484D3843FFCA8 /* LinkItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkItem.swift; sourceTree = "<group>"; };
 		60B1C2A23C6F7360447B39F4 /* AnalysisTasksView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnalysisTasksView.swift; sourceTree = "<group>"; };
 		6906C2F7E61322BE6CD884AC /* AddLinkSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddLinkSheet.swift; sourceTree = "<group>"; };
+		837539EACD4B4BD103E96888 /* HeroDetailReveal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeroDetailReveal.swift; sourceTree = "<group>"; };
 		89EB03F7B5D40AEB8878E597 /* ShareWithMe.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = ShareWithMe.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		8BE72B6807B9351F4B9B758B /* ShareWithMeShare.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = ShareWithMeShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		8C6CF7535839319A7C71B3D7 /* Config.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Config.swift; sourceTree = "<group>"; };
@@ -100,6 +102,7 @@
 				60B1C2A23C6F7360447B39F4 /* AnalysisTasksView.swift */,
 				F4A9689431431A2F0C590631 /* DetailView.swift */,
 				ADBB19652C1DB42FB2BCCC55 /* EditItemSheet.swift */,
+				837539EACD4B4BD103E96888 /* HeroDetailReveal.swift */,
 				91D6857B39F0B287C9F935B7 /* InsightsView.swift */,
 				2A8637A07D3D84F692304B96 /* LibraryCard.swift */,
 				271B3C16E6101E703A2FA2CC /* LibraryView.swift */,
@@ -278,6 +281,7 @@
 				9D3F043B1C1747B7DFF16068 /* DetailView.swift in Sources */,
 				1BCE714A3DD6D681A10AD791 /* EditItemSheet.swift in Sources */,
 				D6C5B3956D8C0395CD98C1CE /* Glass.swift in Sources */,
+				2CD12E09AEFFDA2DE5BDA4CA /* HeroDetailReveal.swift in Sources */,
 				591346D7CEF20F03CE6AEEEE /* InsightsView.swift in Sources */,
 				68441BC7B6BEAC6FA6EC59F2 /* LibraryCard.swift in Sources */,
 				17146CFCA2BBEB2D5BEA0152 /* LibraryView.swift in Sources */,
